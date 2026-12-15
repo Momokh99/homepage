@@ -48,12 +48,50 @@ function hostnameOf(url) {
   }
 }
 
+/**
+ * Catalog offered in the setup wizard. Entries flagged `suggested` are
+ * preloaded for users who skip the wizard.
+ *
+ * @type {{ name: string, url: string, suggested?: boolean }[]}
+ */
+export const BOOKMARK_SUGGESTIONS = [
+  { name: 'GitHub', url: 'https://github.com', suggested: true },
+  { name: 'GitLab', url: 'https://gitlab.com', suggested: true },
+  { name: 'Stack Overflow', url: 'https://stackoverflow.com', suggested: true },
+  { name: 'MDN', url: 'https://developer.mozilla.org', suggested: true },
+  { name: 'Hacker News', url: 'https://news.ycombinator.com', suggested: true },
+  { name: 'YouTube', url: 'https://youtube.com', suggested: true },
+  { name: 'Gmail', url: 'https://mail.google.com', suggested: true },
+  { name: 'Google Drive', url: 'https://drive.google.com', suggested: true },
+  { name: 'Reddit', url: 'https://reddit.com', suggested: true },
+  { name: 'X', url: 'https://x.com', suggested: true },
+  { name: 'Wikipedia', url: 'https://wikipedia.org', suggested: true },
+  { name: 'Notion', url: 'https://notion.so', suggested: true },
+  { name: 'ChatGPT', url: 'https://chatgpt.com' },
+  { name: 'Claude', url: 'https://claude.ai' },
+  { name: 'LinkedIn', url: 'https://linkedin.com' },
+  { name: 'Figma', url: 'https://figma.com' },
+  { name: 'Discord', url: 'https://discord.com' },
+  { name: 'Twitch', url: 'https://twitch.tv' },
+  { name: 'Spotify', url: 'https://open.spotify.com' },
+  { name: 'Netflix', url: 'https://netflix.com' },
+  { name: 'Amazon', url: 'https://amazon.com' },
+  { name: 'Google Maps', url: 'https://maps.google.com' },
+  { name: 'Google Calendar', url: 'https://calendar.google.com' },
+  { name: 'Proton Mail', url: 'https://mail.proton.me' }
+]
+
+/** @type {{ name: string, url: string }[]} */
+const DEFAULT_BOOKMARKS = BOOKMARK_SUGGESTIONS
+  .filter(s => s.suggested)
+  .map(({ name, url }) => ({ name, url }))
+
 /** @type {import('../core/types.js').WidgetDefinition} */
 export const bookmarksWidget = {
   id: 'bookmarks',
   name: 'Bookmarks',
   defaults: {
-    bookmarks: [],
+    bookmarks: DEFAULT_BOOKMARKS,
     columns: 5,
     orientation: 'grid',
     openInNewTab: true,

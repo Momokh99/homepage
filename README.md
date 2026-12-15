@@ -9,7 +9,8 @@ Firefox. Around 48 kB built, no runtime dependencies.
 
 ## Features
 
-- **Three widgets** — multi-engine search, clock, bookmarks
+- **Three widgets** — multi-engine search, clock, bookmarks (a dozen suggested
+  shortcuts, pickable in the setup wizard)
 - **Widget management** — add, remove, and group widgets; position each with
   X/Y percentage sliders
 - **Per-widget styling** — size, margin, and custom CSS per widget
@@ -146,7 +147,7 @@ steps above, then work through the checklist.
 
 | # | Check | Notes |
 | --- | --- | --- |
-| 1 | First new tab shows search, clock and bookmarks | Seeded on first run |
+| 1 | First new tab shows search, clock and bookmarks | Seeded on first run, with default bookmark shortcuts |
 | 2 | Toolbar icon **on a new tab** updates that tab | No second tab opens |
 | 3 | Toolbar icon **on any other page** opens a new tab | |
 | 4 | Colour, blur and dim preview live | Reverts on cancel |
@@ -155,10 +156,11 @@ steps above, then work through the checklist.
 | 7 | Save persists across reload | |
 | 8 | Deleting **all** widgets does not restore defaults | Regression guard |
 | 9 | Search chips switch engine, Tab cycles, Enter searches | Disabled engines hidden |
-| 10 | Bookmarks empty state, then add entries | Columns and orientation apply |
-| 11 | Group created and assigned a widget | Group X/Y applies |
-| 12 | Export and Import round-trip | Reloads with imported settings |
-| 13 | Firefox: toolbar action works | Runs via `background.scripts` |
+| 10 | Wizard bookmark suggestions toggle tiles on/off | Defaults pre-checked; choices persist after Finish |
+| 11 | Delete all bookmarks, then add entries | Columns and orientation apply; empty state after deleting all |
+| 12 | Group created and assigned a widget | Group X/Y applies |
+| 13 | Export and Import round-trip | Reloads with imported settings |
+| 14 | Firefox: toolbar action works | Runs via `background.scripts` |
 
 ## Contributing
 

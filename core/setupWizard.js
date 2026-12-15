@@ -3,6 +3,26 @@ import { renderSchemaForm } from './schemaForm.js'
 import { saveSettings } from './storage.js'
 import { getWidget } from './registry.js'
 import { saveImageBlob, loadImageBlob } from './imageStore.js'
+import { BOOKMARK_SUGGESTIONS } from '../widgets/bookmarks.js'
+
+/**
+ * Normalizes a URL for comparing a typed bookmark against a suggestion.
+ *
+ * @param {unknown} raw
+ * @returns {string}
+ */
+function comparableUrl(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return ''
+  const trimmed = raw.trim()
+  const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(trimmed) ? trimmed : 'https://' + trimmed
+  try {
+    const url = new URL(withScheme)
+    url.hash = ''
+    return url.href.replace(/\/$/, '')
+  } catch {
+    return ''
+  }
+}
 
 /**
  * @param {import('./types.js').Settings} settings
@@ -21,9 +41,14 @@ export function mountSetupWizard(settings) {
   }
 
   /** @type {any[]} */
-  const draftBookmarks = Array.isArray(bookmarkInst?.config?.bookmarks)
-    ? [...bookmarkInst.config.bookmarks]
-    : []
+  const draftBookmarks = (() => {
+    if (Array.isArray(bookmarkInst?.config?.bookmarks)) {
+      return [...bookmarkInst.config.bookmarks]
+    }
+    const def = getWidget('bookmarks')
+    const defaults = /** @type {any[]} */ (def?.defaults?.bookmarks) || []
+    return defaults.map(b => ({ ...b }))
+  })()
 
   /** @type {any[]} */
   const draftEngines = (() => {
@@ -192,20 +217,80 @@ export function mountSetupWizard(settings) {
       title: 'Bookmarks',
       render(b) {
         const p = document.createElement('p')
-        p.textContent = 'Add a few links to get started. You can edit these any time in Settings → Widgets.'
+        p.textContent = 'Pick a few starting links, or add your own. You can change these any time in Settings → Widgets.'
         b.append(p)
-        b.append(renderSchemaForm([
-          {
-            key: 'bookmarks', label: 'Bookmarks', type: 'list',
-            itemSchema: [
-              { key: 'name', label: 'Name', type: 'text' },
-              { key: 'url', label: 'URL', type: 'text' }
-            ]
-          }
-        ], { bookmarks: draftBookmarks }, (key, val) => {
-          draftBookmarks.length = 0
-          draftBookmarks.push(...val)
-        }))
+
+        const suggestionsTitle = document.createElement('div')
+        suggestionsTitle.className = 'setup-subhead'
+        suggestionsTitle.textContent = 'Suggestions'
+        b.append(suggestionsTitle)
+
+        /** @type {{ url: string, cb: HTMLInputElement }[]} */
+        const checks = []
+
+        const has = (url) => {
+          const key = comparableUrl(url)
+          return !!key && draftBookmarks.some(bm => comparableUrl(bm.url) === key)
+        }
+        const add = (s) => {
+          if (!has(s.url)) draftBookmarks.push({ name: s.name, url: s.url })
+        }
+        const remove = (url) => {
+          const key = comparableUrl(url)
+          const idx = draftBookmarks.findIndex(bm => comparableUrl(bm.url) === key)
+          if (idx !== -1) draftBookmarks.splice(idx, 1)
+        }
+
+        const listMount = document.createElement('div')
+
+        const syncChecks = () => {
+          for (const { url, cb } of checks) cb.checked = has(url)
+        }
+
+        const renderList = () => {
+          listMount.innerHTML = ''
+          listMount.append(renderSchemaForm([
+            {
+              key: 'bookmarks', label: 'Your links', type: 'list',
+              itemSchema: [
+                { key: 'name', label: 'Name', type: 'text' },
+                { key: 'url', label: 'URL', type: 'text' }
+              ]
+            }
+          ], { bookmarks: draftBookmarks }, (key, val) => {
+            draftBookmarks.length = 0
+            draftBookmarks.push(...val)
+            syncChecks()
+          }))
+        }
+
+        const grid = document.createElement('div')
+        grid.className = 'setup-suggestions'
+        for (const s of BOOKMARK_SUGGESTIONS) {
+          const label = document.createElement('label')
+          label.className = 'setup-suggestion'
+          const cb = document.createElement('input')
+          cb.type = 'checkbox'
+          cb.checked = has(s.url)
+          const name = document.createElement('span')
+          name.textContent = s.name
+          label.append(cb, name)
+          cb.addEventListener('change', () => {
+            if (cb.checked) add(s)
+            else remove(s.url)
+            renderList()
+          })
+          grid.append(label)
+          checks.push({ url: s.url, cb })
+        }
+        b.append(grid)
+
+        const listTitle = document.createElement('div')
+        listTitle.className = 'setup-subhead'
+        listTitle.textContent = 'Your bookmarks'
+        b.append(listTitle, listMount)
+
+        renderList()
       }
     },
     {
