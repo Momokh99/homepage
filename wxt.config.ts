@@ -5,7 +5,7 @@ export default defineConfig({
     name: 'Homepage',
     description: 'A customizable new tab page built from widgets.',
     action: { default_title: 'Customize homepage' },
-    permissions: ['storage', 'tabs'],
+    permissions: ['storage', 'activeTab'],
     icons: {
       16: '/icons/icon16.png',
       48: '/icons/icon48.png',
@@ -14,8 +14,9 @@ export default defineConfig({
     ...(browser === 'firefox' && {
       browser_specific_settings: {
         gecko: {
-          id: 'custom-homepage@example.com',
+          id: '{f46ca543-45e7-4920-9226-fdf2d35fbe06}',
           strict_min_version: '109.0',
+          data_collection_permissions: { required: ['none'] },
         },
       },
     }),

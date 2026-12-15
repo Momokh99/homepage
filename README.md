@@ -32,11 +32,20 @@ with hot module replacement, use `npm run dev`.
 
 ## Install
 
-### Chrome (unpacked)
+### Chromium (Helium, Chrome, Edge) — unpacked
 
-1. `npm run build`
-2. Open `chrome://extensions`, enable **Developer mode**
-3. **Load unpacked** → select `.output/chrome-mv3`
+There is no Chrome Web Store listing, so installs are unpacked.
+
+1. Download `homepage-<version>-chrome.zip` from
+   [GitHub Releases][releases] and extract it to a folder you will not move or
+   delete
+2. Open `chrome://extensions` (works in Helium, Chrome, and Edge)
+3. Enable **Developer mode**
+4. **Load unpacked** → select the extracted folder
+
+Unpacked extensions do not update automatically. To upgrade, download the new
+release, replace the folder's contents, and click the reload button on the
+extension card.
 
 ### Firefox
 
@@ -44,20 +53,35 @@ with hot module replacement, use `npm run dev`.
 2. Open `about:debugging#/runtime/this-firefox`
 3. **Load Temporary Add-on** → select `.output/firefox-mv3/manifest.json`
 
+Temporary add-ons are removed when Firefox closes. A signed, permanently
+installable build is published as an unlisted add-on on AMO; see
+[Publishing](#publishing).
+
+### From source
+
+1. `npm install`
+2. `npm run build`
+3. Load `.output/chrome-mv3` (Chromium) or
+   `.output/firefox-mv3/manifest.json` (Firefox) as above
+
 Note the version suffix on the output directories (`chrome-mv3`, not `chrome`).
+
+[releases]: https://github.com/Momokh99/homepage/releases
 
 ## Browser support
 
 | Browser | Version | Manifest |
 | --- | --- | --- |
+| Helium | 0.20+ (Chromium 117+) | `.output/chrome-mv3` |
 | Chrome / Edge | 109+ (MV3) | `.output/chrome-mv3` |
 | Firefox | 109+ | `.output/firefox-mv3` |
 
 Requires a browser with MV3 support. Permissions requested are `storage` and
-`tabs` — the latter only for the toolbar action that focuses or opens a tab.
+`activeTab` — the latter only for the toolbar action that focuses or opens a
+tab.
 
-Chrome and Firefox keep **separate** extension storage, so settings do not
-transfer between them. Use **Export / Import** in settings to move them.
+Chrome, Helium, and Firefox keep **separate** extension storage, so settings do
+not transfer between them. Use **Export / Import** in settings to move them.
 
 ## Development
 
@@ -143,20 +167,24 @@ the manual test checklist.
 
 ## Publishing
 
-Run `npm run zip` to produce distribution archives for both targets. Each zip is
-written to `.output/` as `homepage-<version>-<browser>.zip`.
+Distribution is free — there is no Chrome Web Store listing. Run `npm run zip`
+to produce archives for both targets; each zip is written to `.output/` as
+`homepage-<version>-<browser>.zip` (plus a Firefox sources zip for review).
 
-- **Chrome** — `npm run zip:chrome`, then upload
-  `.output/homepage-1.0.0-chrome.zip` to the [Chrome Web Store][cws]. It expects a
-  zip, not an unpacked directory.
-- **Firefox** — `npm run zip:firefox`, then upload
-  `.output/homepage-1.0.0-firefox.zip` to AMO. New extensions require a
-  `data_collection_permissions` declaration, which the build warns about.
-
-[cws]: https://chrome.google.com/webstore/devconsole
+- **Chromium (Helium, Chrome, Edge)** — attach
+  `.output/homepage-1.0.0-chrome.zip` to a [GitHub Release][releases]. Users
+  extract it and load the folder unpacked, so the release notes must say that
+  and note the lack of automatic updates.
+- **Firefox** — submit `.output/homepage-1.0.0-firefox.zip` and the sources zip
+  to AMO as an **unlisted** add-on ("On your own"). AMO signs it for free and
+  returns an `.xpi`; the manifest already declares
+  `data_collection_permissions: none`, which AMO requires for new add-ons.
 
 The zip scripts rebuild the extension, so `npm run build` does not need to run
 first. Neither script typechecks — run `npm run check` before packaging.
+
+Bump `version` in `package.json` for every release, since both the zip names and
+the AMO submission are keyed on it.
 
 ## License
 
