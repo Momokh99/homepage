@@ -147,7 +147,7 @@ steps above, then work through the checklist.
 
 | # | Check | Notes |
 | --- | --- | --- |
-| 1 | First new tab shows search, clock and bookmarks | Seeded on first run, with default bookmark shortcuts |
+| 1 | First new tab shows clock, search and bookmarks | Seeded on first run, with default bookmark shortcuts |
 | 2 | Toolbar icon **on a new tab** updates that tab | No second tab opens |
 | 3 | Toolbar icon **on any other page** opens a new tab | |
 | 4 | Colour, blur and dim preview live | Reverts on cancel |

@@ -10,8 +10,8 @@ import { applyWidgetCSS } from '~~/core/customCSS.js'
 function seedSettings(settings) {
   settings.background ??= { type: 'color', value: 'hsl(220 15% 15%)' }
   settings.widgets ??= [
-    { instanceId: 'search-1', type: 'search', config: {} },
     { instanceId: 'clock-1', type: 'clock', config: {} },
+    { instanceId: 'search-1', type: 'search', config: {} },
     { instanceId: 'bookmarks-1', type: 'bookmarks', config: {} }
   ]
   settings.groups ??= {}
