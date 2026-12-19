@@ -103,7 +103,7 @@ function createControl(field, value, onChange) {
       for (const opt of field.options) {
         const option = document.createElement('option')
         option.value = opt
-        option.textContent = opt
+        option.textContent = field.optionLabels?.[opt] ?? opt
         if (opt === String(value)) option.selected = true
         select.append(option)
       }

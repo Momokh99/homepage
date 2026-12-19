@@ -1,10 +1,11 @@
 import { loadSettings, saveSettings } from '~~/core/storage.js'
 import { getWidget } from '~~/core/registry.js'
 import { applyBackground } from '~~/core/theme.js'
-import { applyGroupLayout, applyWidgetLayout } from '~~/core/layout.js'
+import { applyGroupLayout, applyWidgetLayout, setWidgetGap } from '~~/core/layout.js'
 import { mountSettings, openPanelWithDraft as openPanel } from '~~/core/settings.js'
 import { mountSetupWizard } from '~~/core/setupWizard.js'
 import { applyWidgetCSS } from '~~/core/customCSS.js'
+import { applyWidgetStyle } from '~~/core/widgetStyle.js'
 
 /** @param {import('~~/core/types.js').Settings} settings */
 function seedSettings(settings) {
@@ -28,6 +29,7 @@ function seedSettings(settings) {
   }
 
   await applyBackground(settings.background)
+  setWidgetGap(settings.widgetGap ?? 32)
 
   const container = document.createElement('div')
   container.id = 'widgets'
@@ -73,6 +75,7 @@ function seedSettings(settings) {
     box.dataset.type = instance.type
     box.dataset.instanceId = instance.instanceId
     applyWidgetLayout(box, instance.config, index, total)
+    applyWidgetStyle(box, settings.widgetStyle, instance.config?.style)
     parent.append(box)
     widget.render(box, instance.config)
     applyWidgetCSS(instance.instanceId, instance.config?.customCSS)

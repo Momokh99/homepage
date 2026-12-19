@@ -2,8 +2,14 @@ import { applyBackground } from './theme.js'
 import { renderSchemaForm } from './schemaForm.js'
 import { saveSettings } from './storage.js'
 import { getWidget } from './registry.js'
-import { saveImageBlob, loadImageBlob } from './imageStore.js'
-import { BOOKMARK_SUGGESTIONS } from '../widgets/bookmarks.js'
+import { saveImageBlob, loadImageBlob, saveVideoBlob, loadVideoBlob } from './imageStore.js'
+import { MAX_VIDEO_BYTES, validateVideoFile } from './mediaLimits.js'
+import { BOOKMARK_STYLES, BOOKMARK_SUGGESTIONS, renderBookmarksPreview } from '../widgets/bookmarks.js'
+import { SEARCH_STYLES, renderSearchPreview } from '../widgets/search.js'
+import { CLOCK_STYLES, clockWidget, renderClockPreview } from '../widgets/clock.js'
+import { applyWidgetStyle } from './widgetStyle.js'
+import { setWidgetGap } from './layout.js'
+import { renderStylePresets } from './stylePresets.js'
 
 /**
  * Normalizes a URL for comparing a typed bookmark against a suggestion.
@@ -30,6 +36,71 @@ function comparableUrl(raw) {
 export function mountSetupWizard(settings) {
   const searchInst = (settings.widgets || []).find(w => w.type === 'search')
   const bookmarkInst = (settings.widgets || []).find(w => w.type === 'bookmarks')
+  const clockInst = (settings.widgets || []).find(w => w.type === 'clock')
+
+  /** @type {import('./types.js').WidgetStyle} */
+  let draftWidgetStyle = { ...(settings.widgetStyle || {}) }
+  let draftClockStyle = clockInst?.config?.clockStyle || 'classic'
+  let draftSearchStyle = searchInst?.config?.searchStyle || 'classic'
+  let draftBookmarkStyle = bookmarkInst?.config?.bookmarksStyle || 'classic'
+  let draftGap = typeof settings.widgetGap === 'number' ? settings.widgetGap : 32
+
+  /** @type {string[]} */
+  let previewUrls = []
+  let previewGeneration = 0
+
+  function revokePreviewUrls() {
+    for (const url of previewUrls) URL.revokeObjectURL(url)
+    previewUrls = []
+  }
+
+  /**
+   * @param {import('./types.js').WidgetInstance} inst
+   * @param {boolean} useDrafts
+   */
+  function renderWidgetWithStyle(inst, useDrafts) {
+    const def = getWidget(inst.type)
+    if (!def) return
+    const box = document.querySelector(
+      '.widget[data-instance-id="' + CSS.escape(inst.instanceId) + '"]'
+    )
+    if (!(box instanceof HTMLElement)) return
+    const overrides = useDrafts
+      ? {
+          ...(inst.type === 'clock' ? { clockStyle: draftClockStyle } : {}),
+          ...(inst.type === 'search' ? { searchStyle: draftSearchStyle } : {}),
+          ...(inst.type === 'bookmarks' ? { bookmarksStyle: draftBookmarkStyle } : {})
+        }
+      : {}
+    box.replaceChildren()
+    def.render(box, { ...(inst.config || {}), ...overrides })
+  }
+
+  function applyDraftStyles() {
+    for (const inst of settings.widgets || []) {
+      const box = document.querySelector(
+        '.widget[data-instance-id="' + CSS.escape(inst.instanceId) + '"]'
+      )
+      if (!(box instanceof HTMLElement)) continue
+      applyWidgetStyle(box, draftWidgetStyle, inst.config?.style)
+      if (inst.type === 'clock' || inst.type === 'search' || inst.type === 'bookmarks') {
+        renderWidgetWithStyle(inst, true)
+      }
+    }
+  }
+
+  function revertDraftStyles() {
+    for (const inst of settings.widgets || []) {
+      const box = document.querySelector(
+        '.widget[data-instance-id="' + CSS.escape(inst.instanceId) + '"]'
+      )
+      if (!(box instanceof HTMLElement)) continue
+      applyWidgetStyle(box, settings.widgetStyle, inst.config?.style)
+      if (inst.type === 'clock' || inst.type === 'search' || inst.type === 'bookmarks') {
+        renderWidgetWithStyle(inst, false)
+      }
+    }
+  }
 
   /** @type {import('./types.js').BackgroundConfig} */
   const draftBackground = {
@@ -101,7 +172,7 @@ export function mountSetupWizard(settings) {
       title: 'Welcome',
       render(b) {
         const p = document.createElement('p')
-        p.textContent = 'This is your new homepage. Set a background, add a few bookmarks, and pick your search engines — you can change everything later in the settings panel.'
+        p.textContent = 'This is your new homepage. Set a background, pick a style, add a few bookmarks, and choose your search engines — you can change everything later in the settings panel.'
         b.append(p)
       }
     },
@@ -115,7 +186,7 @@ export function mountSetupWizard(settings) {
         typeLabel.className = 'schema-label'
         typeLabel.textContent = 'Background Type'
         const typeSelect = document.createElement('select')
-        for (const opt of ['color', 'image']) {
+        for (const opt of ['color', 'image', 'video']) {
           const option = document.createElement('option')
           option.value = opt
           option.textContent = opt.charAt(0).toUpperCase() + opt.slice(1)
@@ -123,42 +194,45 @@ export function mountSetupWizard(settings) {
           typeSelect.append(option)
         }
         typeSelect.addEventListener('change', () => {
-          draftBackground.type = typeSelect.value === 'image' ? 'image' : 'color'
+          const next = typeSelect.value === 'image' || typeSelect.value === 'video' ? typeSelect.value : 'color'
+          draftBackground.type = /** @type {any} */ (next)
           applyBackground(draftBackground)
           renderStep()
         })
         typeRow.append(typeLabel, typeSelect)
         b.append(typeRow)
 
-        const animRow = document.createElement('div')
-        animRow.className = 'appearance-bg-type'
-        const animLabel = document.createElement('span')
-        animLabel.className = 'schema-label'
-        animLabel.textContent = 'Animation'
-        const animSelect = document.createElement('select')
-        /** @type {{label: string, options: string[]}[]} */
-        const animGroups = [
-          { label: 'Light', options: ['none', 'gradient', 'stars'] },
-          { label: 'Heavy', options: ['waves', 'shooting'] }
-        ]
-        for (const g of animGroups) {
-          const groupEl = document.createElement('optgroup')
-          groupEl.label = g.label
-          for (const opt of g.options) {
-            const option = document.createElement('option')
-            option.value = opt
-            option.textContent = opt.charAt(0).toUpperCase() + opt.slice(1)
-            if (opt === (draftBackground.animation || 'none')) option.selected = true
-            groupEl.append(option)
+        if (draftBackground.type !== 'video') {
+          const animRow = document.createElement('div')
+          animRow.className = 'appearance-bg-type'
+          const animLabel = document.createElement('span')
+          animLabel.className = 'schema-label'
+          animLabel.textContent = 'Animation'
+          const animSelect = document.createElement('select')
+          /** @type {{label: string, options: string[]}[]} */
+          const animGroups = [
+            { label: 'Light', options: ['none', 'gradient', 'stars'] },
+            { label: 'Heavy', options: ['waves', 'shooting'] }
+          ]
+          for (const g of animGroups) {
+            const groupEl = document.createElement('optgroup')
+            groupEl.label = g.label
+            for (const opt of g.options) {
+              const option = document.createElement('option')
+              option.value = opt
+              option.textContent = opt.charAt(0).toUpperCase() + opt.slice(1)
+              if (opt === (draftBackground.animation || 'none')) option.selected = true
+              groupEl.append(option)
+            }
+            animSelect.append(groupEl)
           }
-          animSelect.append(groupEl)
+          animSelect.addEventListener('change', () => {
+            draftBackground.animation = /** @type {any} */ (animSelect.value)
+            applyBackground(draftBackground)
+          })
+          animRow.append(animLabel, animSelect)
+          b.append(animRow)
         }
-        animSelect.addEventListener('change', () => {
-          draftBackground.animation = /** @type {any} */ (animSelect.value)
-          applyBackground(draftBackground)
-        })
-        animRow.append(animLabel, animSelect)
-        b.append(animRow)
 
         if ((draftBackground.type || 'color') === 'color') {
           /** @type {import('./types.js').Field[]} */
@@ -192,10 +266,84 @@ export function mountSetupWizard(settings) {
           const preview = document.createElement('div')
           preview.className = 'appearance-image-preview'
           const img = document.createElement('img')
+          const previewGen = previewGeneration
           loadImageBlob().then(blob => {
+            if (previewGen !== previewGeneration) return
             if (blob) {
-              img.src = URL.createObjectURL(blob)
+              const url = URL.createObjectURL(blob)
+              previewUrls.push(url)
+              img.src = url
               preview.append(img)
+            }
+          })
+          fileSection.append(preview)
+          b.append(fileSection)
+        }
+
+        if (draftBackground.type === 'video') {
+          const previewGen = previewGeneration
+          const fileSection = document.createElement('div')
+          fileSection.className = 'appearance-file-upload'
+          const fileLabel = document.createElement('span')
+          fileLabel.className = 'schema-label'
+          fileLabel.textContent = 'Video (mp4 or webm, max 100 MB)'
+          fileLabel.style.display = 'block'
+          fileLabel.style.marginBottom = '4px'
+          const hint = document.createElement('div')
+          hint.className = 'appearance-hint'
+          hint.textContent = 'Muted loop, max 100 MB. Short seamless 720p clips look best. Playback pauses automatically with Reduce Motion.'
+          const fileInput = document.createElement('input')
+          fileInput.type = 'file'
+          fileInput.accept = 'video/mp4,video/webm'
+          const status = document.createElement('div')
+          status.className = 'appearance-video-status'
+          fileInput.addEventListener('change', async () => {
+            const file = fileInput.files[0]
+            if (!file) return
+            if (file.size > MAX_VIDEO_BYTES) {
+              alert('Video is too large. Maximum size is 100 MB.')
+              fileInput.value = ''
+              return
+            }
+            status.textContent = 'Checking video…'
+            try {
+              await validateVideoFile(file)
+            } catch (err) {
+              status.textContent = ''
+              alert(err instanceof Error ? err.message : 'This video cannot be played.')
+              fileInput.value = ''
+              return
+            }
+            status.textContent = 'Saving…'
+            fileInput.disabled = true
+            try {
+              await saveVideoBlob(file)
+            } catch (err) {
+              status.textContent = ''
+              fileInput.disabled = false
+              alert('Could not save video: ' + (err instanceof Error ? err.message : 'storage error'))
+              return
+            }
+            draftBackground.type = 'video'
+            await applyBackground(draftBackground)
+            renderStep()
+          })
+          fileSection.append(fileLabel, hint, fileInput, status)
+          const preview = document.createElement('div')
+          preview.className = 'appearance-image-preview'
+          const video = document.createElement('video')
+          video.muted = true
+          video.loop = true
+          video.autoplay = true
+          video.playsInline = true
+          video.setAttribute('playsinline', '')
+          loadVideoBlob().then(blob => {
+            if (previewGen !== previewGeneration) return
+            if (blob) {
+              const url = URL.createObjectURL(blob)
+              previewUrls.push(url)
+              video.src = url
+              preview.append(video)
             }
           })
           fileSection.append(preview)
@@ -210,6 +358,122 @@ export function mountSetupWizard(settings) {
         b.append(renderSchemaForm(slidersSchema, draftBackground, (key, val) => {
           draftBackground[key] = val
           applyBackground(draftBackground)
+        }))
+      }
+    },
+    {
+      title: 'Style',
+      render(b) {
+        const p = document.createElement('p')
+        p.textContent = 'Choose designs for your clock, search, and bookmarks, plus a typography style. You can fine-tune everything later in Settings → Appearance and Widgets.'
+        b.append(p)
+
+        const clockTitle = document.createElement('div')
+        clockTitle.className = 'setup-subhead'
+        clockTitle.textContent = 'Clock style'
+        b.append(clockTitle)
+
+        const grid = document.createElement('div')
+        grid.className = 'setup-clock-grid'
+        for (const preset of CLOCK_STYLES) {
+          const tile = document.createElement('button')
+          tile.type = 'button'
+          tile.className = 'setup-clock-tile' + (preset.id === draftClockStyle ? ' active' : '')
+
+          const preview = document.createElement('div')
+          preview.className = 'clock-preview'
+          const sample = document.createElement('div')
+          sample.className = 'clock-preview-clock'
+          renderClockPreview(sample, preset.id)
+          preview.append(sample)
+
+          const label = document.createElement('span')
+          label.className = 'setup-clock-tile-label'
+          label.textContent = preset.label
+
+          tile.append(preview, label)
+          tile.addEventListener('click', () => {
+            draftClockStyle = preset.id
+            applyDraftStyles()
+            renderStep()
+          })
+          grid.append(tile)
+        }
+        b.append(grid)
+
+        const gapTitle = document.createElement('div')
+        gapTitle.className = 'setup-subhead'
+        gapTitle.textContent = 'Layout'
+        b.append(gapTitle)
+
+        const gapForm = renderSchemaForm(
+          [{ key: 'widgetGap', label: 'Widget gap (px)', type: 'range', min: 0, max: 160, step: 4 }],
+          { widgetGap: draftGap },
+          (_key, val) => {
+            draftGap = Number(val)
+            setWidgetGap(draftGap)
+          }
+        )
+        b.append(gapForm)
+
+        /**
+         * @param {string} titleText
+         * @param {{ id: string, label: string }[]} presets
+         * @param {string} currentId
+         * @param {(box: HTMLElement, id: string) => void} renderPreview
+         * @param {(id: string) => void} onPick
+         */
+        const renderPresetTiles = (titleText, presets, currentId, renderPreview, onPick) => {
+          const titleEl = document.createElement('div')
+          titleEl.className = 'setup-subhead'
+          titleEl.textContent = titleText
+          b.append(titleEl)
+
+          const presetGrid = document.createElement('div')
+          presetGrid.className = 'setup-clock-grid setup-preset-grid'
+          for (const preset of presets) {
+            const tile = document.createElement('button')
+            tile.type = 'button'
+            tile.className = 'setup-clock-tile setup-preset-tile' + (preset.id === currentId ? ' active' : '')
+
+            const preview = document.createElement('div')
+            preview.className = 'clock-preview preset-preview'
+            const sample = document.createElement('div')
+            sample.className = 'preset-preview-inner'
+            renderPreview(sample, preset.id)
+            preview.append(sample)
+
+            const label = document.createElement('span')
+            label.className = 'setup-clock-tile-label'
+            label.textContent = preset.label
+
+            tile.append(preview, label)
+            tile.addEventListener('click', () => {
+              onPick(preset.id)
+              applyDraftStyles()
+              renderStep()
+            })
+            presetGrid.append(tile)
+          }
+          b.append(presetGrid)
+        }
+
+        renderPresetTiles('Search style', SEARCH_STYLES, draftSearchStyle, renderSearchPreview, (id) => {
+          draftSearchStyle = id
+        })
+        renderPresetTiles('Bookmarks style', BOOKMARK_STYLES, draftBookmarkStyle, renderBookmarksPreview, (id) => {
+          draftBookmarkStyle = id
+        })
+
+        const styleTitle2 = document.createElement('div')
+        styleTitle2.className = 'setup-subhead'
+        styleTitle2.textContent = 'Widget style'
+        b.append(styleTitle2)
+
+        b.append(renderStylePresets(draftWidgetStyle, (style) => {
+          draftWidgetStyle = { ...style }
+          applyDraftStyles()
+          renderStep()
         }))
       }
     },
@@ -321,6 +585,8 @@ export function mountSetupWizard(settings) {
   let current = 0
 
   function renderStep() {
+    previewGeneration++
+    revokePreviewUrls()
     title.textContent = steps[current].title
     body.innerHTML = ''
     steps[current].render(body)
@@ -336,23 +602,35 @@ export function mountSetupWizard(settings) {
 
   async function finish() {
     settings.background = draftBackground
-    if (bookmarkInst) {
-      bookmarkInst.config = bookmarkInst.config || {}
-      bookmarkInst.config.bookmarks = draftBookmarks
+    settings.widgetStyle = { ...draftWidgetStyle }
+    settings.widgetGap = draftGap
+    if (clockInst) {
+      clockInst.config = clockInst.config || {}
+      clockInst.config.clockStyle = draftClockStyle
     }
     if (searchInst) {
       searchInst.config = searchInst.config || {}
+      searchInst.config.searchStyle = draftSearchStyle
       searchInst.config.destinations = draftEngines
+    }
+    if (bookmarkInst) {
+      bookmarkInst.config = bookmarkInst.config || {}
+      bookmarkInst.config.bookmarksStyle = draftBookmarkStyle
+      bookmarkInst.config.bookmarks = draftBookmarks
     }
     settings.setupComplete = true
     await saveSettings(settings)
+    revokePreviewUrls()
     location.reload()
   }
 
   async function skip() {
     settings.setupComplete = true
+    revokePreviewUrls()
     // Background may have been modified in the draft; restore the saved one.
     settings.background = settings.background || draftBackground
+    revertDraftStyles()
+    setWidgetGap(settings.widgetGap ?? 32)
     await saveSettings(settings)
     await applyBackground(settings.background)
     overlay.remove()

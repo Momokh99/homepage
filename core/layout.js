@@ -1,5 +1,6 @@
 const MIN_PERCENT = 4
 const MAX_PERCENT = 96
+const DEFAULT_GAP = 32
 
 /**
  * @param {unknown} value
@@ -18,6 +19,77 @@ function num(value, fallback) {
  */
 function percent(value, fallback) {
   return Math.min(MAX_PERCENT, Math.max(MIN_PERCENT, num(value, fallback)))
+}
+
+/** @type {WeakMap<HTMLElement, Record<string, any>>} */
+const boxConfigs = new WeakMap()
+let widgetGap = DEFAULT_GAP
+/** @type {ResizeObserver | null} */
+let resizeObserver = null
+let rafId = 0
+let windowHooked = false
+
+function ensureObserver() {
+  if (!resizeObserver && typeof ResizeObserver === 'function') {
+    resizeObserver = new ResizeObserver(() => scheduleAutoLayout())
+  }
+  if (!windowHooked) {
+    windowHooked = true
+    window.addEventListener('resize', () => scheduleAutoLayout())
+  }
+}
+
+function isAutoY(box) {
+  if (box.classList.contains('widget-grouped') || box.closest('.widget-group')) return false
+  const cfg = boxConfigs.get(box)
+  if (!cfg) return false
+  return cfg.positionY == null
+}
+
+function autoLayout() {
+  rafId = 0
+  const container = document.getElementById('widgets')
+  if (!container) return
+
+  /** @type {HTMLElement[]} */
+  const boxes = []
+  for (const el of container.children) {
+    if (!(el instanceof HTMLElement)) continue
+    if (!el.classList.contains('widget')) continue
+    if (el.classList.contains('widget-grouped')) continue
+    if (!isAutoY(el)) continue
+    boxes.push(el)
+  }
+  if (boxes.length === 0) return
+
+  const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 1
+  const heights = boxes.map(box => box.offsetHeight)
+  const totalHeight =
+    heights.reduce((sum, h) => sum + h, 0) + widgetGap * Math.max(0, boxes.length - 1)
+
+  let cursor = (viewportHeight - totalHeight) / 2
+  boxes.forEach((box, i) => {
+    const center = cursor + heights[i] / 2
+    cursor += heights[i] + widgetGap
+    box.style.setProperty('--widget-y', (center / viewportHeight) * 100 + '%')
+  })
+}
+
+function scheduleAutoLayout() {
+  if (rafId) return
+  rafId = requestAnimationFrame(autoLayout)
+}
+
+/**
+ * Sets the vertical gap (in pixels) between auto-positioned widgets.
+ *
+ * @param {unknown} px
+ */
+export function setWidgetGap(px) {
+  const next = Math.max(0, num(px, DEFAULT_GAP))
+  if (next === widgetGap) return
+  widgetGap = next
+  scheduleAutoLayout()
 }
 
 /**
@@ -41,7 +113,10 @@ export function applyWidgetLayout(box, config, index = 0, total = 1) {
     box.style.removeProperty('--widget-y')
   } else {
     const x = percent(cfg.positionX, 50)
-    const y = percent(cfg.positionY, (100 / (total + 1)) * (index + 1))
+    // Tight centered cluster fallback; auto-positioned widgets are stacked
+    // with an exact pixel gap by autoLayout().
+    const spread = 16
+    const y = percent(cfg.positionY, 50 + (index - (total - 1) / 2) * spread)
     box.style.setProperty('--widget-x', x + '%')
     box.style.setProperty('--widget-y', y + '%')
   }
@@ -59,6 +134,11 @@ export function applyWidgetLayout(box, config, index = 0, total = 1) {
 
   box.dataset.layoutIndex = String(index)
   box.dataset.layoutTotal = String(total)
+
+  boxConfigs.set(box, cfg)
+  ensureObserver()
+  if (resizeObserver) resizeObserver.observe(box)
+  scheduleAutoLayout()
 }
 
 /**

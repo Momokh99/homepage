@@ -86,18 +86,64 @@ const DEFAULT_BOOKMARKS = BOOKMARK_SUGGESTIONS
   .filter(s => s.suggested)
   .map(({ name, url }) => ({ name, url }))
 
+/** @type {{ id: string, label: string }[]} */
+export const BOOKMARK_STYLES = [
+  { id: 'classic', label: 'Classic' },
+  { id: 'icons', label: 'Icons Only' },
+  { id: 'cards', label: 'Cards' },
+  { id: 'glass', label: 'Glass' },
+  { id: 'minimal', label: 'Minimal' }
+]
+
+/**
+ * Renders a static, non-interactive bookmarks sample into a preview box for
+ * the setup wizard's preset tiles.
+ *
+ * @param {HTMLElement} box
+ * @param {string} preset
+ */
+export function renderBookmarksPreview(box, preset) {
+  box.classList.add('bookmarks-preview', 'bookmark-style-' + preset)
+  const grid = document.createElement('div')
+  grid.className = 'bookmarks-grid'
+  grid.style.setProperty('--cols', '3')
+
+  for (const name of ['GitHub', 'MDN', 'Figma']) {
+    const tile = document.createElement('div')
+    tile.className = 'bookmark-tile'
+    const letter = document.createElement('span')
+    letter.className = 'bookmark-letter'
+    letter.textContent = name.charAt(0).toUpperCase()
+    const label = document.createElement('span')
+    label.className = 'bookmark-name'
+    label.textContent = name
+    tile.append(letter, label)
+    grid.append(tile)
+  }
+
+  box.append(grid)
+}
+
 /** @type {import('../core/types.js').WidgetDefinition} */
 export const bookmarksWidget = {
   id: 'bookmarks',
   name: 'Bookmarks',
   defaults: {
     bookmarks: DEFAULT_BOOKMARKS,
+    bookmarksStyle: 'classic',
     columns: 5,
     orientation: 'grid',
     openInNewTab: true,
     showTitle: true
   },
   settingsSchema: [
+    {
+      key: 'bookmarksStyle',
+      label: 'Preset',
+      type: 'select',
+      options: BOOKMARK_STYLES.map(s => s.id),
+      optionLabels: Object.fromEntries(BOOKMARK_STYLES.map(s => [s.id, s.label]))
+    },
     { key: 'columns', label: 'Columns', type: 'range', min: 2, max: 10, step: 1 },
     { key: 'orientation', label: 'Layout', type: 'select', options: ['grid', 'horizontal', 'vertical'] },
     { key: 'openInNewTab', label: 'Open in new tab', type: 'toggle' },
@@ -112,6 +158,12 @@ export const bookmarksWidget = {
   render(box, config) {
     const conf = { ...this.defaults, ...config }
     const list = conf.bookmarks || []
+    const style = conf.bookmarksStyle || 'classic'
+
+    for (const cls of Array.from(box.classList)) {
+      if (cls.startsWith('bookmark-style-')) box.classList.remove(cls)
+    }
+    box.classList.add('bookmark-style-' + style)
 
     if (list.length === 0) {
       const empty = document.createElement('div')

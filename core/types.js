@@ -6,7 +6,7 @@
 
 /**
  * @typedef {Object} BackgroundConfig
- * @property {'color'|'image'} [type]
+ * @property {'color'|'image'|'video'} [type]
  * @property {string} [value]
  * @property {number} [blur]
  * @property {number} [dim]
@@ -27,10 +27,23 @@
  */
 
 /**
+ * @typedef {Object} WidgetStyle
+ * @property {'system'|'serif'|'monospace'|'rounded'|'custom'} [fontFamily]
+ * @property {string} [customFontFamily]
+ * @property {number} [fontScale]
+ * @property {string} [fontWeight]
+ * @property {string} [color]
+ * @property {'left'|'center'|'right'} [align]
+ * @property {number} [opacity]
+ */
+
+/**
  * @typedef {Object} Settings
  * @property {boolean} [initialized]
  * @property {boolean} [setupComplete]
  * @property {BackgroundConfig} [background]
+ * @property {WidgetStyle} [widgetStyle]
+ * @property {number} [widgetGap]
  * @property {WidgetInstance[]} [widgets]
  * @property {Record<string, GroupConfig>} [groups]
  */
@@ -44,7 +57,7 @@
 /** @typedef {FieldBase & {type:'text'}} TextField */
 /** @typedef {FieldBase & {type:'number', min?:number, max?:number, step?:number}} NumberField */
 /** @typedef {FieldBase & {type:'range', min?:number, max?:number, step?:number}} RangeField */
-/** @typedef {FieldBase & {type:'select', options:string[]}} SelectField */
+/** @typedef {FieldBase & {type:'select', options:string[], optionLabels?:Record<string,string>}} SelectField */
 /** @typedef {FieldBase & {type:'toggle'}} ToggleField */
 /** @typedef {FieldBase & {type:'color'}} ColorField */
 /** @typedef {FieldBase & {type:'list', itemSchema:Field[], itemDefaults?:Record<string, any>}} ListField */

@@ -1,6 +1,7 @@
 import { getWidget, registry } from './registry.js'
 import { renderSchemaForm } from './schemaForm.js'
 import { currentCSSForWidget } from './customCSS.js'
+import { renderWidgetStyleForm } from './styleForm.js'
 
 let expandedId = null
 
@@ -326,6 +327,42 @@ function createWidgetRow(instance, draft, onChange, onRerender, isGrouped) {
     })
     spacingSection.append(spacingForm)
 
+    // Style section (overrides the global widget style in Appearance)
+    const styleSection = document.createElement('div')
+    styleSection.className = 'wm-form-section'
+
+    const styleTitleRow = document.createElement('div')
+    styleTitleRow.className = 'wm-form-section-title'
+    styleTitleRow.textContent = 'Style'
+
+    const hasOverrides = !!(instance.config?.style && Object.keys(instance.config.style).length > 0)
+    if (hasOverrides) {
+      const resetBtn = document.createElement('button')
+      resetBtn.className = 'wm-style-reset'
+      resetBtn.textContent = 'Reset to global'
+      resetBtn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        const inst = draft.widgets.find(w => w.instanceId === instance.instanceId)
+        if (!inst) return
+        if (inst.config) delete inst.config.style
+        onChange(inst, 'style')
+        onRerender()
+      })
+      styleTitleRow.append(resetBtn)
+    }
+    styleSection.append(styleTitleRow)
+
+    const styleForm = renderWidgetStyleForm(instance.config?.style, (key, val) => {
+      const inst = draft.widgets.find(w => w.instanceId === instance.instanceId)
+      if (inst) {
+        inst.config = inst.config || {}
+        inst.config.style = inst.config.style || {}
+        inst.config.style[key] = val
+        onChange(inst, 'style')
+      }
+    }, draft.widgetStyle)
+    styleSection.append(styleForm)
+
     if (def.settingsSchema) {
       const widgetSection = document.createElement('div')
       widgetSection.className = 'wm-form-section'
@@ -365,7 +402,7 @@ function createWidgetRow(instance, draft, onChange, onRerender, isGrouped) {
       formWrap.append(widgetSection)
     }
 
-    formWrap.append(layoutSection, spacingSection)
+    formWrap.append(layoutSection, spacingSection, styleSection)
   }
 
   header.addEventListener('click', () => {
