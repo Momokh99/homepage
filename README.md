@@ -9,14 +9,22 @@ Firefox. Around 48 kB built, no runtime dependencies.
 
 ## Features
 
-- **Three widgets** — multi-engine search, clock, bookmarks (a dozen suggested
-  shortcuts, pickable in the setup wizard)
+- **Three widgets** — multi-engine search, clock with 10 style presets
+  (Classic, Minimal, Bold, Neon, Seven-segment, Flip, Terminal, Braun, Ring,
+  Neon analog), bookmarks (a dozen suggested shortcuts, pickable in the setup
+  wizard)
 - **Widget management** — add, remove, and group widgets; position each with
   X/Y percentage sliders
-- **Per-widget styling** — size, margin, and custom CSS per widget
-- **Appearance** — solid colour or uploaded image background, with blur, dim,
-  and animated backgrounds (stars, waves, shooting stars)
-- **Setup wizard** — first-run walkthrough for background, bookmarks, and engines
+- **Widget styling** — global typography presets and font scale in Appearance,
+  per-widget overrides, size, margin, custom CSS, an adjustable widget gap, and
+  built-in Search/Bookmarks presets (4 search styles incl. inline engines, 5
+  bookmark styles)
+- **Appearance** — solid colour, uploaded image, or local video background
+  (mp4/webm, muted loop, max 100 MB; pauses when the tab is hidden or Reduce
+  Motion is on), with blur, dim, and animated backgrounds (stars, waves,
+  shooting stars)
+- **Setup wizard** — first-run walkthrough for background, clock and widget
+  styles, bookmarks, and engines
 - **Live preview** — every settings change previews on the page and reverts on cancel
 - **Import / export** — settings as JSON
 - **Firefox and Chrome** — single build system, both targets
