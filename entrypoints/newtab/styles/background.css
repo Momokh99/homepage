@@ -1,0 +1,132 @@
+/* ---------- Background ---------- */
+
+body[data-bg-type="video"]::before {
+  background: none;
+}
+
+#bg-video {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  z-index: -2;
+  pointer-events: none;
+  filter: blur(var(--blur, 0px));
+  transform: scale(var(--bg-video-scale, 1.05));
+  transition: filter 0.3s ease;
+  background: hsl(220 15% 8%);
+}
+
+.appearance-bg-type {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 16px;
+}
+
+.appearance-bg-type label {
+    font-size: 13px;
+    color: hsl(0 0% 65%);
+}
+
+.appearance-bg-type select {
+    flex: 1;
+    padding: 8px 12px;
+    border-radius: 8px;
+    border: 1px solid hsl(0 0% 30%);
+    background: hsl(0 0% 100% / 5%);
+    color: hsl(0 0% 90%);
+    font-size: 14px;
+}
+
+.appearance-file-upload {
+    margin-bottom: 16px;
+}
+
+.appearance-file-upload input[type="file"] {
+    font-size: 13px;
+    color: hsl(0 0% 70%);
+}
+
+.appearance-image-preview {
+    margin-top: 8px;
+    border-radius: 8px;
+    overflow: hidden;
+    max-height: 120px;
+}
+
+.appearance-image-preview img,
+.appearance-image-preview video {
+  width: 100%;
+  height: 120px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid hsl(0 0% 25%);
+}
+
+.appearance-hint {
+  font-size: 12px;
+  color: hsl(0 0% 60%);
+  margin-bottom: 8px;
+  line-height: 1.4;
+}
+
+.appearance-video-status {
+  font-size: 12px;
+  color: hsl(0 0% 75%);
+  min-height: 16px;
+  margin-top: 6px;
+}
+
+.appearance-video-info {
+  font-size: 12px;
+  color: hsl(0 0% 65%);
+  margin-top: 6px;
+  word-break: break-all;
+}
+
+.appearance-remove-btn {
+  margin-top: 8px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid hsl(0 0% 35%);
+  background: transparent;
+  color: hsl(0 0% 75%);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.appearance-remove-btn:hover {
+  border-color: hsl(0 0% 55%);
+  color: hsl(0 0% 90%);
+}
+
+#bg-canvas {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+
+body[data-bg-anim="gradient"]::before {
+  background-size: 300% 300%;
+  animation: bgGradient 24s ease infinite;
+}
+
+@keyframes bgGradient {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+body[data-bg-anim="shooting"]::before {
+  animation: bgZoom 50s ease-in-out infinite;
+  transform-origin: center;
+}
+
+@keyframes bgZoom {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.12); }
+}
+

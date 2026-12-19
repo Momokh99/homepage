@@ -1,0 +1,42 @@
+/* ---------- Widget style presets ---------- */
+
+.style-presets {
+  margin-bottom: 14px;
+}
+
+.style-presets-label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: hsl(0 0% 55%);
+  margin-bottom: 6px;
+}
+
+.style-presets-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.style-preset-chip {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid hsl(0 0% 30%);
+  background: transparent;
+  color: hsl(0 0% 72%);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.style-preset-chip:hover {
+  border-color: hsl(0 0% 50%);
+  color: hsl(0 0% 90%);
+}
+
+.style-preset-chip.active {
+  background: hsl(0 0% 90%);
+  color: hsl(220 15% 12%);
+  border-color: hsl(0 0% 90%);
+}
+

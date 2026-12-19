@@ -2,14 +2,43 @@ import { applyBackground } from './theme.js'
 import { renderSchemaForm } from './schemaForm.js'
 import { saveSettings } from './storage.js'
 import { getWidget } from './registry.js'
-import { saveImageBlob, loadImageBlob, saveVideoBlob, loadVideoBlob } from './imageStore.js'
-import { MAX_VIDEO_BYTES, validateVideoFile } from './mediaLimits.js'
 import { BOOKMARK_STYLES, BOOKMARK_SUGGESTIONS, renderBookmarksPreview } from '../widgets/bookmarks.js'
 import { SEARCH_STYLES, renderSearchPreview } from '../widgets/search.js'
-import { CLOCK_STYLES, clockWidget, renderClockPreview } from '../widgets/clock.js'
+import { CLOCK_STYLES, renderClockPreview } from '../widgets/clock.js'
 import { applyWidgetStyle } from './widgetStyle.js'
 import { setWidgetGap } from './layout.js'
 import { renderStylePresets } from './stylePresets.js'
+import { renderBackgroundControls } from './backgroundControls.js'
+import { createPreviewResources } from './previewUrls.js'
+
+/**
+ * Widget type -> style field/preset descriptors used by the wizard's Style
+ * step and finish persistence.
+ */
+const WIDGET_STYLE_SECTIONS = [
+  {
+    type: 'clock',
+    title: 'Clock style',
+    key: 'clockStyle',
+    presets: CLOCK_STYLES,
+    innerClass: 'clock-preview-clock',
+    renderPreview: renderClockPreview
+  },
+  {
+    type: 'search',
+    title: 'Search style',
+    key: 'searchStyle',
+    presets: SEARCH_STYLES,
+    renderPreview: renderSearchPreview
+  },
+  {
+    type: 'bookmarks',
+    title: 'Bookmarks style',
+    key: 'bookmarksStyle',
+    presets: BOOKMARK_STYLES,
+    renderPreview: renderBookmarksPreview
+  }
+]
 
 /**
  * Normalizes a URL for comparing a typed bookmark against a suggestion.
@@ -34,71 +63,41 @@ function comparableUrl(raw) {
  * @param {import('./types.js').Settings} settings
  */
 export function mountSetupWizard(settings) {
-  const searchInst = (settings.widgets || []).find(w => w.type === 'search')
-  const bookmarkInst = (settings.widgets || []).find(w => w.type === 'bookmarks')
-  const clockInst = (settings.widgets || []).find(w => w.type === 'clock')
-
   /** @type {import('./types.js').WidgetStyle} */
   let draftWidgetStyle = { ...(settings.widgetStyle || {}) }
-  let draftClockStyle = clockInst?.config?.clockStyle || 'classic'
-  let draftSearchStyle = searchInst?.config?.searchStyle || 'classic'
-  let draftBookmarkStyle = bookmarkInst?.config?.bookmarksStyle || 'classic'
+  /** @type {Record<string, string>} */
+  const draftStyles = {}
+  for (const section of WIDGET_STYLE_SECTIONS) {
+    const inst = (settings.widgets || []).find(w => w.type === section.type)
+    draftStyles[section.type] = inst?.config?.[section.key] || 'classic'
+  }
   let draftGap = typeof settings.widgetGap === 'number' ? settings.widgetGap : 32
 
-  /** @type {string[]} */
-  let previewUrls = []
-  let previewGeneration = 0
-
-  function revokePreviewUrls() {
-    for (const url of previewUrls) URL.revokeObjectURL(url)
-    previewUrls = []
-  }
+  const previews = createPreviewResources()
 
   /**
-   * @param {import('./types.js').WidgetInstance} inst
+   * Applies global widget style and re-renders preset-styled widgets using
+   * either the wizard drafts or the saved settings.
+   *
    * @param {boolean} useDrafts
    */
-  function renderWidgetWithStyle(inst, useDrafts) {
-    const def = getWidget(inst.type)
-    if (!def) return
-    const box = document.querySelector(
-      '.widget[data-instance-id="' + CSS.escape(inst.instanceId) + '"]'
-    )
-    if (!(box instanceof HTMLElement)) return
-    const overrides = useDrafts
-      ? {
-          ...(inst.type === 'clock' ? { clockStyle: draftClockStyle } : {}),
-          ...(inst.type === 'search' ? { searchStyle: draftSearchStyle } : {}),
-          ...(inst.type === 'bookmarks' ? { bookmarksStyle: draftBookmarkStyle } : {})
-        }
-      : {}
-    box.replaceChildren()
-    def.render(box, { ...(inst.config || {}), ...overrides })
-  }
-
-  function applyDraftStyles() {
+  function applyWidgetStyles(useDrafts) {
     for (const inst of settings.widgets || []) {
       const box = document.querySelector(
         '.widget[data-instance-id="' + CSS.escape(inst.instanceId) + '"]'
       )
       if (!(box instanceof HTMLElement)) continue
-      applyWidgetStyle(box, draftWidgetStyle, inst.config?.style)
-      if (inst.type === 'clock' || inst.type === 'search' || inst.type === 'bookmarks') {
-        renderWidgetWithStyle(inst, true)
-      }
-    }
-  }
-
-  function revertDraftStyles() {
-    for (const inst of settings.widgets || []) {
-      const box = document.querySelector(
-        '.widget[data-instance-id="' + CSS.escape(inst.instanceId) + '"]'
+      applyWidgetStyle(
+        box,
+        useDrafts ? draftWidgetStyle : settings.widgetStyle,
+        inst.config?.style
       )
-      if (!(box instanceof HTMLElement)) continue
-      applyWidgetStyle(box, settings.widgetStyle, inst.config?.style)
-      if (inst.type === 'clock' || inst.type === 'search' || inst.type === 'bookmarks') {
-        renderWidgetWithStyle(inst, false)
-      }
+      const section = WIDGET_STYLE_SECTIONS.find(s => s.type === inst.type)
+      const def = getWidget(inst.type)
+      if (!section || !def) continue
+      const value = useDrafts ? draftStyles[section.type] : inst.config?.[section.key]
+      box.replaceChildren()
+      def.render(box, { ...(inst.config || {}), [section.key]: value })
     }
   }
 
@@ -110,6 +109,9 @@ export function mountSetupWizard(settings) {
     dim: 0,
     ...(settings.background || {})
   }
+
+  const bookmarkInst = (settings.widgets || []).find(w => w.type === 'bookmarks')
+  const searchInst = (settings.widgets || []).find(w => w.type === 'search')
 
   /** @type {any[]} */
   const draftBookmarks = (() => {
@@ -179,186 +181,11 @@ export function mountSetupWizard(settings) {
     {
       title: 'Background',
       render(b) {
-        // Type selector
-        const typeRow = document.createElement('div')
-        typeRow.className = 'appearance-bg-type'
-        const typeLabel = document.createElement('span')
-        typeLabel.className = 'schema-label'
-        typeLabel.textContent = 'Background Type'
-        const typeSelect = document.createElement('select')
-        for (const opt of ['color', 'image', 'video']) {
-          const option = document.createElement('option')
-          option.value = opt
-          option.textContent = opt.charAt(0).toUpperCase() + opt.slice(1)
-          if (opt === (draftBackground.type || 'color')) option.selected = true
-          typeSelect.append(option)
-        }
-        typeSelect.addEventListener('change', () => {
-          const next = typeSelect.value === 'image' || typeSelect.value === 'video' ? typeSelect.value : 'color'
-          draftBackground.type = /** @type {any} */ (next)
-          applyBackground(draftBackground)
-          renderStep()
+        renderBackgroundControls(b, draftBackground, {
+          previews,
+          apply: () => applyBackground(draftBackground),
+          rerender: renderStep
         })
-        typeRow.append(typeLabel, typeSelect)
-        b.append(typeRow)
-
-        if (draftBackground.type !== 'video') {
-          const animRow = document.createElement('div')
-          animRow.className = 'appearance-bg-type'
-          const animLabel = document.createElement('span')
-          animLabel.className = 'schema-label'
-          animLabel.textContent = 'Animation'
-          const animSelect = document.createElement('select')
-          /** @type {{label: string, options: string[]}[]} */
-          const animGroups = [
-            { label: 'Light', options: ['none', 'gradient', 'stars'] },
-            { label: 'Heavy', options: ['waves', 'shooting'] }
-          ]
-          for (const g of animGroups) {
-            const groupEl = document.createElement('optgroup')
-            groupEl.label = g.label
-            for (const opt of g.options) {
-              const option = document.createElement('option')
-              option.value = opt
-              option.textContent = opt.charAt(0).toUpperCase() + opt.slice(1)
-              if (opt === (draftBackground.animation || 'none')) option.selected = true
-              groupEl.append(option)
-            }
-            animSelect.append(groupEl)
-          }
-          animSelect.addEventListener('change', () => {
-            draftBackground.animation = /** @type {any} */ (animSelect.value)
-            applyBackground(draftBackground)
-          })
-          animRow.append(animLabel, animSelect)
-          b.append(animRow)
-        }
-
-        if ((draftBackground.type || 'color') === 'color') {
-          /** @type {import('./types.js').Field[]} */
-          const colorSchema = [{ key: 'value', label: 'Color', type: 'color' }]
-          b.append(renderSchemaForm(colorSchema, draftBackground, (key, val) => {
-            draftBackground[key] = val
-            applyBackground(draftBackground)
-          }))
-        }
-
-        if (draftBackground.type === 'image') {
-          const fileSection = document.createElement('div')
-          fileSection.className = 'appearance-file-upload'
-          const fileLabel = document.createElement('span')
-          fileLabel.className = 'schema-label'
-          fileLabel.textContent = 'Image'
-          fileLabel.style.display = 'block'
-          fileLabel.style.marginBottom = '4px'
-          const fileInput = document.createElement('input')
-          fileInput.type = 'file'
-          fileInput.accept = 'image/*'
-          fileInput.addEventListener('change', async () => {
-            const file = fileInput.files[0]
-            if (!file) return
-            await saveImageBlob(file)
-            draftBackground.type = 'image'
-            await applyBackground(draftBackground)
-            renderStep()
-          })
-          fileSection.append(fileLabel, fileInput)
-          const preview = document.createElement('div')
-          preview.className = 'appearance-image-preview'
-          const img = document.createElement('img')
-          const previewGen = previewGeneration
-          loadImageBlob().then(blob => {
-            if (previewGen !== previewGeneration) return
-            if (blob) {
-              const url = URL.createObjectURL(blob)
-              previewUrls.push(url)
-              img.src = url
-              preview.append(img)
-            }
-          })
-          fileSection.append(preview)
-          b.append(fileSection)
-        }
-
-        if (draftBackground.type === 'video') {
-          const previewGen = previewGeneration
-          const fileSection = document.createElement('div')
-          fileSection.className = 'appearance-file-upload'
-          const fileLabel = document.createElement('span')
-          fileLabel.className = 'schema-label'
-          fileLabel.textContent = 'Video (mp4 or webm, max 100 MB)'
-          fileLabel.style.display = 'block'
-          fileLabel.style.marginBottom = '4px'
-          const hint = document.createElement('div')
-          hint.className = 'appearance-hint'
-          hint.textContent = 'Muted loop, max 100 MB. Short seamless 720p clips look best. Playback pauses automatically with Reduce Motion.'
-          const fileInput = document.createElement('input')
-          fileInput.type = 'file'
-          fileInput.accept = 'video/mp4,video/webm'
-          const status = document.createElement('div')
-          status.className = 'appearance-video-status'
-          fileInput.addEventListener('change', async () => {
-            const file = fileInput.files[0]
-            if (!file) return
-            if (file.size > MAX_VIDEO_BYTES) {
-              alert('Video is too large. Maximum size is 100 MB.')
-              fileInput.value = ''
-              return
-            }
-            status.textContent = 'Checking video…'
-            try {
-              await validateVideoFile(file)
-            } catch (err) {
-              status.textContent = ''
-              alert(err instanceof Error ? err.message : 'This video cannot be played.')
-              fileInput.value = ''
-              return
-            }
-            status.textContent = 'Saving…'
-            fileInput.disabled = true
-            try {
-              await saveVideoBlob(file)
-            } catch (err) {
-              status.textContent = ''
-              fileInput.disabled = false
-              alert('Could not save video: ' + (err instanceof Error ? err.message : 'storage error'))
-              return
-            }
-            draftBackground.type = 'video'
-            await applyBackground(draftBackground)
-            renderStep()
-          })
-          fileSection.append(fileLabel, hint, fileInput, status)
-          const preview = document.createElement('div')
-          preview.className = 'appearance-image-preview'
-          const video = document.createElement('video')
-          video.muted = true
-          video.loop = true
-          video.autoplay = true
-          video.playsInline = true
-          video.setAttribute('playsinline', '')
-          loadVideoBlob().then(blob => {
-            if (previewGen !== previewGeneration) return
-            if (blob) {
-              const url = URL.createObjectURL(blob)
-              previewUrls.push(url)
-              video.src = url
-              preview.append(video)
-            }
-          })
-          fileSection.append(preview)
-          b.append(fileSection)
-        }
-
-        /** @type {import('./types.js').Field[]} */
-        const slidersSchema = [
-          { key: 'blur', label: 'Blur', type: 'range', min: 0, max: 20, step: 1 },
-          { key: 'dim', label: 'Dim', type: 'range', min: 0, max: 80, step: 5 }
-        ]
-        b.append(renderSchemaForm(slidersSchema, draftBackground, (key, val) => {
-          draftBackground[key] = val
-          applyBackground(draftBackground)
-        }))
       }
     },
     {
@@ -368,38 +195,47 @@ export function mountSetupWizard(settings) {
         p.textContent = 'Choose designs for your clock, search, and bookmarks, plus a typography style. You can fine-tune everything later in Settings → Appearance and Widgets.'
         b.append(p)
 
-        const clockTitle = document.createElement('div')
-        clockTitle.className = 'setup-subhead'
-        clockTitle.textContent = 'Clock style'
-        b.append(clockTitle)
+        /**
+         * @param {typeof WIDGET_STYLE_SECTIONS[number]} section
+         */
+        const renderPresetTiles = (section) => {
+          const titleEl = document.createElement('div')
+          titleEl.className = 'setup-subhead'
+          titleEl.textContent = section.title
+          b.append(titleEl)
 
-        const grid = document.createElement('div')
-        grid.className = 'setup-clock-grid'
-        for (const preset of CLOCK_STYLES) {
-          const tile = document.createElement('button')
-          tile.type = 'button'
-          tile.className = 'setup-clock-tile' + (preset.id === draftClockStyle ? ' active' : '')
+          const presetGrid = document.createElement('div')
+          presetGrid.className = 'setup-clock-grid setup-preset-grid'
+          for (const preset of section.presets) {
+            const tile = document.createElement('button')
+            tile.type = 'button'
+            tile.className =
+              'setup-clock-tile setup-preset-tile' +
+              (preset.id === draftStyles[section.type] ? ' active' : '')
 
-          const preview = document.createElement('div')
-          preview.className = 'clock-preview'
-          const sample = document.createElement('div')
-          sample.className = 'clock-preview-clock'
-          renderClockPreview(sample, preset.id)
-          preview.append(sample)
+            const preview = document.createElement('div')
+            preview.className = 'clock-preview setup-preview'
+            const sample = document.createElement('div')
+            sample.className = section.innerClass || 'setup-preview-inner'
+            section.renderPreview(sample, preset.id)
+            preview.append(sample)
 
-          const label = document.createElement('span')
-          label.className = 'setup-clock-tile-label'
-          label.textContent = preset.label
+            const label = document.createElement('span')
+            label.className = 'setup-clock-tile-label'
+            label.textContent = preset.label
 
-          tile.append(preview, label)
-          tile.addEventListener('click', () => {
-            draftClockStyle = preset.id
-            applyDraftStyles()
-            renderStep()
-          })
-          grid.append(tile)
+            tile.append(preview, label)
+            tile.addEventListener('click', () => {
+              draftStyles[section.type] = preset.id
+              applyWidgetStyles(true)
+              renderStep()
+            })
+            presetGrid.append(tile)
+          }
+          b.append(presetGrid)
         }
-        b.append(grid)
+
+        renderPresetTiles(WIDGET_STYLE_SECTIONS[0])
 
         const gapTitle = document.createElement('div')
         gapTitle.className = 'setup-subhead'
@@ -416,54 +252,9 @@ export function mountSetupWizard(settings) {
         )
         b.append(gapForm)
 
-        /**
-         * @param {string} titleText
-         * @param {{ id: string, label: string }[]} presets
-         * @param {string} currentId
-         * @param {(box: HTMLElement, id: string) => void} renderPreview
-         * @param {(id: string) => void} onPick
-         */
-        const renderPresetTiles = (titleText, presets, currentId, renderPreview, onPick) => {
-          const titleEl = document.createElement('div')
-          titleEl.className = 'setup-subhead'
-          titleEl.textContent = titleText
-          b.append(titleEl)
-
-          const presetGrid = document.createElement('div')
-          presetGrid.className = 'setup-clock-grid setup-preset-grid'
-          for (const preset of presets) {
-            const tile = document.createElement('button')
-            tile.type = 'button'
-            tile.className = 'setup-clock-tile setup-preset-tile' + (preset.id === currentId ? ' active' : '')
-
-            const preview = document.createElement('div')
-            preview.className = 'clock-preview preset-preview'
-            const sample = document.createElement('div')
-            sample.className = 'preset-preview-inner'
-            renderPreview(sample, preset.id)
-            preview.append(sample)
-
-            const label = document.createElement('span')
-            label.className = 'setup-clock-tile-label'
-            label.textContent = preset.label
-
-            tile.append(preview, label)
-            tile.addEventListener('click', () => {
-              onPick(preset.id)
-              applyDraftStyles()
-              renderStep()
-            })
-            presetGrid.append(tile)
-          }
-          b.append(presetGrid)
+        for (const section of WIDGET_STYLE_SECTIONS.slice(1)) {
+          renderPresetTiles(section)
         }
-
-        renderPresetTiles('Search style', SEARCH_STYLES, draftSearchStyle, renderSearchPreview, (id) => {
-          draftSearchStyle = id
-        })
-        renderPresetTiles('Bookmarks style', BOOKMARK_STYLES, draftBookmarkStyle, renderBookmarksPreview, (id) => {
-          draftBookmarkStyle = id
-        })
 
         const styleTitle2 = document.createElement('div')
         styleTitle2.className = 'setup-subhead'
@@ -472,7 +263,7 @@ export function mountSetupWizard(settings) {
 
         b.append(renderStylePresets(draftWidgetStyle, (style) => {
           draftWidgetStyle = { ...style }
-          applyDraftStyles()
+          applyWidgetStyles(true)
           renderStep()
         }))
       }
@@ -585,8 +376,7 @@ export function mountSetupWizard(settings) {
   let current = 0
 
   function renderStep() {
-    previewGeneration++
-    revokePreviewUrls()
+    previews.begin()
     title.textContent = steps[current].title
     body.innerHTML = ''
     steps[current].render(body)
@@ -604,32 +394,26 @@ export function mountSetupWizard(settings) {
     settings.background = draftBackground
     settings.widgetStyle = { ...draftWidgetStyle }
     settings.widgetGap = draftGap
-    if (clockInst) {
-      clockInst.config = clockInst.config || {}
-      clockInst.config.clockStyle = draftClockStyle
-    }
-    if (searchInst) {
-      searchInst.config = searchInst.config || {}
-      searchInst.config.searchStyle = draftSearchStyle
-      searchInst.config.destinations = draftEngines
-    }
-    if (bookmarkInst) {
-      bookmarkInst.config = bookmarkInst.config || {}
-      bookmarkInst.config.bookmarksStyle = draftBookmarkStyle
-      bookmarkInst.config.bookmarks = draftBookmarks
+    for (const section of WIDGET_STYLE_SECTIONS) {
+      const inst = (settings.widgets || []).find(w => w.type === section.type)
+      if (!inst) continue
+      inst.config = inst.config || {}
+      inst.config[section.key] = draftStyles[section.type]
+      if (section.type === 'search') inst.config.destinations = draftEngines
+      if (section.type === 'bookmarks') inst.config.bookmarks = draftBookmarks
     }
     settings.setupComplete = true
     await saveSettings(settings)
-    revokePreviewUrls()
+    previews.dispose()
     location.reload()
   }
 
   async function skip() {
     settings.setupComplete = true
-    revokePreviewUrls()
+    previews.dispose()
     // Background may have been modified in the draft; restore the saved one.
     settings.background = settings.background || draftBackground
-    revertDraftStyles()
+    applyWidgetStyles(false)
     setWidgetGap(settings.widgetGap ?? 32)
     await saveSettings(settings)
     await applyBackground(settings.background)
