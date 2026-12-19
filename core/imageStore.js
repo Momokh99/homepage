@@ -1,6 +1,7 @@
 const DB_NAME = 'homepage'
 const STORE = 'backgrounds'
 const KEY = 'background'
+const VIDEO_KEY = 'video'
 
 /** @type {Promise<IDBDatabase> | null} */
 let dbPromise = null
@@ -53,4 +54,26 @@ export async function loadImageBlob() {
   const db = await openDB()
   const store = db.transaction(STORE).objectStore(STORE)
   return requestToPromise(store.get(KEY))
+}
+
+/**
+ * @param {Blob} blob
+ */
+export async function saveVideoBlob(blob) {
+  const db = await openDB()
+  const store = db.transaction(STORE, 'readwrite').objectStore(STORE)
+  await requestToPromise(store.put(blob, VIDEO_KEY))
+}
+
+/** @returns {Promise<Blob | undefined>} */
+export async function loadVideoBlob() {
+  const db = await openDB()
+  const store = db.transaction(STORE).objectStore(STORE)
+  return requestToPromise(store.get(VIDEO_KEY))
+}
+
+export async function deleteVideoBlob() {
+  const db = await openDB()
+  const store = db.transaction(STORE, 'readwrite').objectStore(STORE)
+  await requestToPromise(store.delete(VIDEO_KEY))
 }

@@ -1,6 +1,103 @@
-import { loadImageBlob } from './imageStore.js'
+import { loadImageBlob, loadVideoBlob } from './imageStore.js'
 
 let currentUrl = null
+/** @type {HTMLVideoElement | null} */
+let videoEl = null
+/** @type {string | null} */
+let currentVideoUrl = null
+let applyGeneration = 0
+let videoHooksBound = false
+
+function prefersReducedMotion() {
+  return typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+function ensureVideoHooks() {
+  if (videoHooksBound) return
+  videoHooksBound = true
+
+  document.addEventListener('visibilitychange', () => {
+    if (!videoEl) return
+    if (document.hidden) {
+      videoEl.pause()
+    } else if (!prefersReducedMotion()) {
+      videoEl.play().catch(() => {})
+    }
+  })
+
+  if (typeof window.matchMedia === 'function') {
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const onChange = () => {
+      if (!videoEl) return
+      if (mq.matches) videoEl.pause()
+      else if (!document.hidden) videoEl.play().catch(() => {})
+    }
+    if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onChange)
+    else if (typeof mq.addListener === 'function') mq.addListener(onChange)
+  }
+}
+
+function stopVideo() {
+  if (videoEl) {
+    videoEl.pause()
+    videoEl.removeAttribute('src')
+    videoEl.load()
+    videoEl.remove()
+    videoEl = null
+  }
+  if (currentVideoUrl) {
+    URL.revokeObjectURL(currentVideoUrl)
+    currentVideoUrl = null
+  }
+}
+
+/**
+ * @param {HTMLElement} root
+ * @param {number} generation
+ * @returns {Promise<void>}
+ */
+async function applyVideoBackground(root, generation) {
+  root.style.setProperty('--bg', 'hsl(220 15% 15%)')
+  const blob = await loadVideoBlob()
+  if (generation !== applyGeneration) return
+  if (!blob) return
+
+  ensureVideoHooks()
+  const reduceMotion = prefersReducedMotion()
+
+  if (!videoEl) {
+    videoEl = document.createElement('video')
+    videoEl.id = 'bg-video'
+    videoEl.muted = true
+    videoEl.loop = true
+    videoEl.playsInline = true
+    videoEl.preload = 'auto'
+    videoEl.setAttribute('playsinline', '')
+    videoEl.setAttribute('aria-hidden', 'true')
+    const el = videoEl
+    el.addEventListener('error', () => {
+      if (videoEl !== el) return
+      stopVideo()
+      document.body.dataset.bgType = 'color'
+    })
+    document.body.prepend(videoEl)
+  }
+
+  videoEl.autoplay = !reduceMotion
+  if (currentVideoUrl) URL.revokeObjectURL(currentVideoUrl)
+  currentVideoUrl = URL.createObjectURL(blob)
+  videoEl.src = currentVideoUrl
+  videoEl.load()
+
+  if (reduceMotion || document.hidden) return
+  try {
+    await videoEl.play()
+    if (generation !== applyGeneration) return
+  } catch {
+    // Autoplay blocked; the first frame (or fallback colour) still shows.
+  }
+}
 
 /** @type {number | null} */
 let rafId = null
@@ -220,9 +317,22 @@ function stopCanvas() {
  * @returns {Promise<void>}
  */
 export async function applyBackground(bg) {
+  const generation = ++applyGeneration
   const root = document.documentElement
-  root.style.setProperty('--blur', (bg?.blur ?? 0) + 'px')
+  const blur = Number(bg?.blur ?? 0) || 0
+  root.style.setProperty('--blur', blur + 'px')
   root.style.setProperty('--dim', (bg?.dim ?? 0) + '%')
+  root.style.setProperty('--bg-video-scale', String(Math.max(1, 1 + blur / 100)))
+
+  document.body.dataset.bgType = bg?.type || 'color'
+
+  if (bg?.type === 'video') {
+    stopCanvas()
+    document.body.dataset.bgAnim = 'none'
+    await applyVideoBackground(root, generation)
+    return
+  }
+  stopVideo()
 
   const animation = bg?.animation || 'none'
   document.body.dataset.bgAnim = animation
@@ -233,6 +343,7 @@ export async function applyBackground(bg) {
       root.style.setProperty('--bg', bg.value || 'hsl(220 15% 15%)')
     } else if (bg?.type === 'image') {
       const blob = await loadImageBlob()
+      if (generation !== applyGeneration) return
       if (blob) {
         if (currentUrl) URL.revokeObjectURL(currentUrl)
         currentUrl = URL.createObjectURL(blob)
@@ -254,12 +365,14 @@ export async function applyBackground(bg) {
     root.style.setProperty('--bg', bg.value)
   } else if (bg?.type === 'image') {
     const blob = await loadImageBlob()
+    if (generation !== applyGeneration) return
     if (!blob) return
     if (currentUrl) URL.revokeObjectURL(currentUrl)
     currentUrl = URL.createObjectURL(blob)
     root.style.setProperty('--bg', `url("${currentUrl}") center / cover no-repeat`)
   }
 
+  if (generation !== applyGeneration) return
   if (!root.style.getPropertyValue('--bg')) {
     root.style.setProperty('--bg', 'hsl(220 15% 15%)')
   }
