@@ -309,8 +309,8 @@ export function mountSettings(): void {
 
 export function openPanelWithDraft(): void {
   void loadSettings().then(settings => {
-    originalSettings = JSON.parse(JSON.stringify(settings)) as Settings
-    draft = JSON.parse(JSON.stringify(settings)) as Settings
+    originalSettings = structuredClone(settings)
+    draft = structuredClone(settings)
     activeTab = 'Appearance'
     panel?.querySelectorAll('.settings-tab').forEach(t =>
       t.classList.toggle('active', t.textContent === activeTab))

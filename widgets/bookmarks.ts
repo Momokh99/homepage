@@ -118,7 +118,7 @@ const BOOKMARK_DEFAULTS: BookmarkConfig = {
 function isBookmarkStyle(value: unknown): value is BookmarkStyle {
   return (
     typeof value === 'string' &&
-    (BOOKMARK_STYLE_IDS as readonly string[]).includes(value)
+    BOOKMARK_STYLE_IDS.some(id => id === value)
   )
 }
 

@@ -61,7 +61,7 @@ const CLOCK_DEFAULTS: ClockConfig = {
 function isClockStyle(value: unknown): value is ClockStyle {
   return (
     typeof value === 'string' &&
-    (CLOCK_STYLE_IDS as readonly string[]).includes(value)
+    CLOCK_STYLE_IDS.some(id => id === value)
   )
 }
 

@@ -50,7 +50,7 @@ export const SEARCH_DEFAULT_DESTINATIONS: readonly SearchDestination[] =
 function isSearchStyle(value: unknown): value is SearchStyle {
   return (
     typeof value === 'string' &&
-    (SEARCH_STYLE_IDS as readonly string[]).includes(value)
+    SEARCH_STYLE_IDS.some(id => id === value)
   )
 }
 
