@@ -1,35 +1,26 @@
+import type { GroupConfig, WidgetConfig } from './types'
+
 const MIN_PERCENT = 4
 const MAX_PERCENT = 96
 const DEFAULT_GAP = 32
 
-/**
- * @param {unknown} value
- * @param {number} fallback
- * @returns {number}
- */
-function num(value, fallback) {
+/** Coerces a value to a finite number, falling back when it is not numeric. */
+function num(value: unknown, fallback: number): number {
   const n = Number(value)
   return Number.isFinite(n) ? n : fallback
 }
 
-/**
- * @param {unknown} value
- * @param {number} fallback
- * @returns {number}
- */
-function percent(value, fallback) {
+function percent(value: unknown, fallback: number): number {
   return Math.min(MAX_PERCENT, Math.max(MIN_PERCENT, num(value, fallback)))
 }
 
-/** @type {WeakMap<HTMLElement, Record<string, any>>} */
-const boxConfigs = new WeakMap()
+const boxConfigs = new WeakMap<HTMLElement, WidgetConfig>()
 let widgetGap = DEFAULT_GAP
-/** @type {ResizeObserver | null} */
-let resizeObserver = null
+let resizeObserver: ResizeObserver | null = null
 let rafId = 0
 let windowHooked = false
 
-function ensureObserver() {
+function ensureObserver(): void {
   if (!resizeObserver && typeof ResizeObserver === 'function') {
     resizeObserver = new ResizeObserver(() => scheduleAutoLayout())
   }
@@ -39,21 +30,20 @@ function ensureObserver() {
   }
 }
 
-function isAutoY(box) {
+function isAutoY(box: HTMLElement): boolean {
   if (box.classList.contains('widget-grouped') || box.closest('.widget-group')) return false
   const cfg = boxConfigs.get(box)
   if (!cfg) return false
   return cfg.positionY == null
 }
 
-function autoLayout() {
+function autoLayout(): void {
   rafId = 0
   const container = document.getElementById('widgets')
   if (!container) return
 
-  /** @type {HTMLElement[]} */
-  const boxes = []
-  for (const el of container.children) {
+  const boxes: HTMLElement[] = []
+  for (const el of Array.from(container.children)) {
     if (!(el instanceof HTMLElement)) continue
     if (!el.classList.contains('widget')) continue
     if (el.classList.contains('widget-grouped')) continue
@@ -69,37 +59,33 @@ function autoLayout() {
 
   let cursor = (viewportHeight - totalHeight) / 2
   boxes.forEach((box, i) => {
-    const center = cursor + heights[i] / 2
-    cursor += heights[i] + widgetGap
+    const height = heights[i] ?? 0
+    const center = cursor + height / 2
+    cursor += height + widgetGap
     box.style.setProperty('--widget-y', (center / viewportHeight) * 100 + '%')
   })
 }
 
-function scheduleAutoLayout() {
+function scheduleAutoLayout(): void {
   if (rafId) return
   rafId = requestAnimationFrame(autoLayout)
 }
 
-/**
- * Sets the vertical gap (in pixels) between auto-positioned widgets.
- *
- * @param {unknown} px
- */
-export function setWidgetGap(px) {
+/** Sets the vertical gap (in pixels) between auto-positioned widgets. */
+export function setWidgetGap(px: unknown): void {
   const next = Math.max(0, num(px, DEFAULT_GAP))
   if (next === widgetGap) return
   widgetGap = next
   scheduleAutoLayout()
 }
 
-/**
- * @param {HTMLElement} box
- * @param {Record<string, any> | undefined} config
- * @param {number} [index]
- * @param {number} [total]
- */
-export function applyWidgetLayout(box, config, index = 0, total = 1) {
-  const cfg = config || {}
+export function applyWidgetLayout(
+  box: HTMLElement,
+  config: WidgetConfig | undefined,
+  index = 0,
+  total = 1
+): void {
+  const cfg = config ?? {}
   const inGroup = box.classList.contains('widget-grouped') || !!box.closest('.widget-group')
 
   // Geometry is expressed as CSS custom properties; style.css owns the
@@ -141,12 +127,8 @@ export function applyWidgetLayout(box, config, index = 0, total = 1) {
   scheduleAutoLayout()
 }
 
-/**
- * @param {HTMLElement} box
- * @param {Record<string, any> | undefined} config
- */
-export function applyGroupLayout(box, config) {
-  const cfg = config || {}
+export function applyGroupLayout(box: HTMLElement, config: GroupConfig | undefined): void {
+  const cfg = config ?? {}
   box.style.left = ''
   box.style.top = ''
   box.style.transform = ''
@@ -157,11 +139,8 @@ export function applyGroupLayout(box, config) {
 /**
  * Re-applies layout for a single mounted widget, using the auto-layout
  * fallbacks recorded at mount time.
- *
- * @param {HTMLElement} box
- * @param {Record<string, any> | undefined} config
  */
-export function relayoutWidget(box, config) {
+export function relayoutWidget(box: HTMLElement, config: WidgetConfig | undefined): void {
   applyWidgetLayout(
     box,
     config,

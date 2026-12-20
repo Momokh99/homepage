@@ -1,44 +1,45 @@
-import { loadImageBlob, loadVideoBlob } from './imageStore.js'
+import { loadImageBlob, loadVideoBlob } from './imageStore'
+import type { BackgroundConfig } from './types'
 
-let currentUrl = null
-/** @type {HTMLVideoElement | null} */
-let videoEl = null
-/** @type {string | null} */
-let currentVideoUrl = null
+let currentUrl: string | null = null
+let videoEl: HTMLVideoElement | null = null
+let currentVideoUrl: string | null = null
 let applyGeneration = 0
 let videoHooksBound = false
 
-function prefersReducedMotion() {
+function prefersReducedMotion(): boolean {
   return typeof window.matchMedia === 'function' &&
     window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
-function ensureVideoHooks() {
+function ensureVideoHooks(): void {
   if (videoHooksBound) return
   videoHooksBound = true
 
   document.addEventListener('visibilitychange', () => {
-    if (!videoEl) return
+    const el = videoEl
+    if (!el) return
     if (document.hidden) {
-      videoEl.pause()
+      el.pause()
     } else if (!prefersReducedMotion()) {
-      videoEl.play().catch(() => {})
+      void el.play().catch(() => {})
     }
   })
 
   if (typeof window.matchMedia === 'function') {
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
-    const onChange = () => {
-      if (!videoEl) return
-      if (mq.matches) videoEl.pause()
-      else if (!document.hidden) videoEl.play().catch(() => {})
+    const onChange = (): void => {
+      const el = videoEl
+      if (!el) return
+      if (mq.matches) el.pause()
+      else if (!document.hidden) void el.play().catch(() => {})
     }
     if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onChange)
     else if (typeof mq.addListener === 'function') mq.addListener(onChange)
   }
 }
 
-function stopVideo() {
+function stopVideo(): void {
   if (videoEl) {
     videoEl.pause()
     videoEl.removeAttribute('src')
@@ -52,12 +53,7 @@ function stopVideo() {
   }
 }
 
-/**
- * @param {HTMLElement} root
- * @param {number} generation
- * @returns {Promise<void>}
- */
-async function applyVideoBackground(root, generation) {
+async function applyVideoBackground(root: HTMLElement, generation: number): Promise<void> {
   root.style.setProperty('--bg', 'hsl(220 15% 15%)')
   const blob = await loadVideoBlob()
   if (generation !== applyGeneration) return
@@ -66,64 +62,78 @@ async function applyVideoBackground(root, generation) {
   ensureVideoHooks()
   const reduceMotion = prefersReducedMotion()
 
-  if (!videoEl) {
-    videoEl = document.createElement('video')
-    videoEl.id = 'bg-video'
-    videoEl.muted = true
-    videoEl.loop = true
-    videoEl.playsInline = true
-    videoEl.preload = 'auto'
-    videoEl.setAttribute('playsinline', '')
-    videoEl.setAttribute('aria-hidden', 'true')
-    const el = videoEl
-    el.addEventListener('error', () => {
-      if (videoEl !== el) return
+  let el = videoEl
+  if (!el) {
+    const created = document.createElement('video')
+    created.id = 'bg-video'
+    created.muted = true
+    created.loop = true
+    created.playsInline = true
+    created.preload = 'auto'
+    created.setAttribute('playsinline', '')
+    created.setAttribute('aria-hidden', 'true')
+    created.addEventListener('error', () => {
+      if (videoEl !== created) return
       stopVideo()
       document.body.dataset.bgType = 'color'
     })
-    document.body.prepend(videoEl)
+    document.body.prepend(created)
+    videoEl = created
+    el = created
   }
 
-  videoEl.autoplay = !reduceMotion
+  el.autoplay = !reduceMotion
   if (currentVideoUrl) URL.revokeObjectURL(currentVideoUrl)
-  currentVideoUrl = URL.createObjectURL(blob)
-  videoEl.src = currentVideoUrl
-  videoEl.load()
+  const url = URL.createObjectURL(blob)
+  currentVideoUrl = url
+  el.src = url
+  el.load()
 
   if (reduceMotion || document.hidden) return
   try {
-    await videoEl.play()
+    await el.play()
     if (generation !== applyGeneration) return
   } catch {
     // Autoplay blocked; the first frame (or fallback colour) still shows.
   }
 }
 
-/** @type {number | null} */
-let rafId = null
-/** @type {'stars' | 'waves' | 'shooting' | null} */
-let canvasMode = null
-/** @type {HTMLCanvasElement | null} */
-let canvasEl = null
-/** @type {{x:number,y:number,r:number,phase:number,tw:number,speed:number}[]} */
-let stars = []
-/** @type {{x:number,y:number,vx:number,vy:number,life:number,maxLife:number,len:number}[]} */
-let meteors = []
-/** @type {number} */
+type CanvasMode = 'stars' | 'waves' | 'shooting'
+
+type Star = {
+  x: number
+  y: number
+  r: number
+  phase: number
+  tw: number
+  speed: number
+}
+
+type Meteor = {
+  x: number
+  y: number
+  vx: number
+  vy: number
+  life: number
+  maxLife: number
+  len: number
+}
+
+let rafId: number | null = null
+let canvasMode: CanvasMode | null = null
+let canvasEl: HTMLCanvasElement | null = null
+let stars: Star[] = []
+let meteors: Meteor[] = []
 let lastSpawn = 0
-/** @type {number} */
 let nextGap = 1200
-/** @type {boolean} */
 let resizeBound = false
-/** @type {number} */
 let cw = 0
-/** @type {number} */
 let ch = 0
 
 const GRADIENT_BG =
   'linear-gradient(135deg, hsl(220 35% 14%) 0%, hsl(260 35% 18%) 25%, hsl(200 45% 12%) 50%, hsl(280 30% 16%) 75%, hsl(220 35% 14%) 100%)'
 
-function ensureCanvas() {
+function ensureCanvas(): HTMLCanvasElement {
   if (canvasEl && canvasEl.isConnected) return canvasEl
   canvasEl = document.createElement('canvas')
   canvasEl.id = 'bg-canvas'
@@ -131,7 +141,7 @@ function ensureCanvas() {
   return canvasEl
 }
 
-function resizeCanvas() {
+function resizeCanvas(): void {
   if (!canvasEl) return
   const dpr = window.devicePixelRatio || 1
   cw = window.innerWidth
@@ -145,7 +155,7 @@ function resizeCanvas() {
   if (canvasMode === 'stars') seedStars()
 }
 
-function seedStars() {
+function seedStars(): void {
   stars = []
   const count = Math.round((cw * ch) / 12000)
   for (let i = 0; i < count; i++) {
@@ -160,11 +170,7 @@ function seedStars() {
   }
 }
 
-/**
- * @param {CanvasRenderingContext2D} ctx
- * @param {number} t
- */
-function drawStars(ctx, t) {
+function drawStars(ctx: CanvasRenderingContext2D, t: number): void {
   ctx.clearRect(0, 0, cw, ch)
   for (const s of stars) {
     s.x -= s.speed
@@ -177,11 +183,7 @@ function drawStars(ctx, t) {
   }
 }
 
-/**
- * @param {CanvasRenderingContext2D} ctx
- * @param {number} t
- */
-function drawWaves(ctx, t) {
+function drawWaves(ctx: CanvasRenderingContext2D, t: number): void {
   ctx.clearRect(0, 0, cw, ch)
   const layers = [
     { amp: 50, freq: 0.007, speed: 0.0005, yBase: 0.55, color: 'hsla(220 45% 60% / 0.12)' },
@@ -202,10 +204,7 @@ function drawWaves(ctx, t) {
   }
 }
 
-/**
- * @param {number} t
- */
-function tick(t) {
+function tick(t: number): void {
   if (!canvasEl || !canvasMode) return
   const ctx = canvasEl.getContext('2d')
   if (!ctx) return
@@ -215,12 +214,7 @@ function tick(t) {
   rafId = requestAnimationFrame(tick)
 }
 
-/**
- * @param {number} x
- * @param {number} y
- * @returns {{x:number,y:number,vx:number,vy:number,life:number,maxLife:number,len:number}}
- */
-function spawnMeteor(x, y) {
+function spawnMeteor(x: number, y: number): Meteor {
   const angle = (3 * Math.PI) / 4 + (Math.random() - 0.5) * (Math.PI / 12)
   const speed = 6 + Math.random() * 5
   return {
@@ -233,11 +227,7 @@ function spawnMeteor(x, y) {
   }
 }
 
-/**
- * @param {CanvasRenderingContext2D} ctx
- * @param {number} t
- */
-function drawShooting(ctx, t) {
+function drawShooting(ctx: CanvasRenderingContext2D, t: number): void {
   ctx.clearRect(0, 0, cw, ch)
   if (t - lastSpawn > nextGap && meteors.length < 12) {
     lastSpawn = t
@@ -246,6 +236,7 @@ function drawShooting(ctx, t) {
   }
   for (let i = meteors.length - 1; i >= 0; i--) {
     const m = meteors[i]
+    if (!m) continue
     m.x += m.vx
     m.y += m.vy
     m.life++
@@ -283,10 +274,7 @@ function drawShooting(ctx, t) {
   }
 }
 
-/**
- * @param {'stars' | 'waves' | 'shooting'} mode
- */
-function startCanvas(mode) {
+function startCanvas(mode: 'stars' | 'waves' | 'shooting'): void {
   ensureCanvas()
   resizeCanvas()
   if (!resizeBound) {
@@ -301,7 +289,7 @@ function startCanvas(mode) {
   if (rafId == null) rafId = requestAnimationFrame(tick)
 }
 
-function stopCanvas() {
+function stopCanvas(): void {
   if (rafId != null) {
     cancelAnimationFrame(rafId)
     rafId = null
@@ -312,11 +300,7 @@ function stopCanvas() {
   canvasEl = null
 }
 
-/**
- * @param {import('./types.js').BackgroundConfig} [bg]
- * @returns {Promise<void>}
- */
-export async function applyBackground(bg) {
+export async function applyBackground(bg?: BackgroundConfig): Promise<void> {
   const generation = ++applyGeneration
   const root = document.documentElement
   const blur = Number(bg?.blur ?? 0) || 0
@@ -324,7 +308,7 @@ export async function applyBackground(bg) {
   root.style.setProperty('--dim', (bg?.dim ?? 0) + '%')
   root.style.setProperty('--bg-video-scale', String(Math.max(1, 1 + blur / 100)))
 
-  document.body.dataset.bgType = bg?.type || 'color'
+  document.body.dataset.bgType = bg?.type ?? 'color'
 
   if (bg?.type === 'video') {
     stopCanvas()
@@ -334,7 +318,7 @@ export async function applyBackground(bg) {
   }
   stopVideo()
 
-  const animation = bg?.animation || 'none'
+  const animation = bg?.animation ?? 'none'
   document.body.dataset.bgAnim = animation
 
   if (animation === 'stars' || animation === 'waves' || animation === 'shooting') {
@@ -362,7 +346,7 @@ export async function applyBackground(bg) {
   }
 
   if (bg?.type === 'color') {
-    root.style.setProperty('--bg', bg.value)
+    root.style.setProperty('--bg', bg.value ?? 'hsl(220 15% 15%)')
   } else if (bg?.type === 'image') {
     const blob = await loadImageBlob()
     if (generation !== applyGeneration) return

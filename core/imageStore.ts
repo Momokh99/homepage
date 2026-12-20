@@ -3,21 +3,16 @@ const STORE = 'backgrounds'
 const KEY = 'background'
 const VIDEO_KEY = 'video'
 
-/** @type {Promise<IDBDatabase> | null} */
-let dbPromise = null
+let dbPromise: Promise<IDBDatabase> | null = null
 
-/**
- * @param {IDBRequest} request
- * @returns {Promise<any>}
- */
-function requestToPromise(request) {
+function requestToPromise<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     request.onsuccess = () => resolve(request.result)
     request.onerror = () => reject(request.error)
   })
 }
 
-function openDB() {
+function openDB(): Promise<IDBDatabase> {
   if (!dbPromise) {
     dbPromise = new Promise((resolve, reject) => {
       const req = indexedDB.open(DB_NAME, 1)
@@ -40,39 +35,31 @@ function openDB() {
   return dbPromise
 }
 
-/**
- * @param {Blob} blob
- */
-export async function saveImageBlob(blob) {
+export async function saveImageBlob(blob: Blob): Promise<void> {
   const db = await openDB()
   const store = db.transaction(STORE, 'readwrite').objectStore(STORE)
   await requestToPromise(store.put(blob, KEY))
 }
 
-/** @returns {Promise<Blob | undefined>} */
-export async function loadImageBlob() {
+export async function loadImageBlob(): Promise<Blob | undefined> {
   const db = await openDB()
   const store = db.transaction(STORE).objectStore(STORE)
-  return requestToPromise(store.get(KEY))
+  return requestToPromise<Blob | undefined>(store.get(KEY))
 }
 
-/**
- * @param {Blob} blob
- */
-export async function saveVideoBlob(blob) {
+export async function saveVideoBlob(blob: Blob): Promise<void> {
   const db = await openDB()
   const store = db.transaction(STORE, 'readwrite').objectStore(STORE)
   await requestToPromise(store.put(blob, VIDEO_KEY))
 }
 
-/** @returns {Promise<Blob | undefined>} */
-export async function loadVideoBlob() {
+export async function loadVideoBlob(): Promise<Blob | undefined> {
   const db = await openDB()
   const store = db.transaction(STORE).objectStore(STORE)
-  return requestToPromise(store.get(VIDEO_KEY))
+  return requestToPromise<Blob | undefined>(store.get(VIDEO_KEY))
 }
 
-export async function deleteVideoBlob() {
+export async function deleteVideoBlob(): Promise<void> {
   const db = await openDB()
   const store = db.transaction(STORE, 'readwrite').objectStore(STORE)
   await requestToPromise(store.delete(VIDEO_KEY))

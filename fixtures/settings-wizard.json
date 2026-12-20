@@ -1,0 +1,128 @@
+{
+  "background": {
+    "blur": 0,
+    "dim": 0,
+    "type": "color",
+    "value": "hsl(220 15% 15%)"
+  },
+  "groups": {},
+  "initialized": true,
+  "setupComplete": true,
+  "widgetGap": 32,
+  "widgetStyle": {},
+  "widgets": [
+    {
+      "config": {
+        "clockStyle": "classic"
+      },
+      "instanceId": "clock-1",
+      "type": "clock"
+    },
+    {
+      "config": {
+        "destinations": [
+          {
+            "enabled": true,
+            "name": "Google",
+            "url": "https://www.google.com/search?q=%s"
+          },
+          {
+            "enabled": true,
+            "name": "DuckDuckGo",
+            "url": "https://duckduckgo.com/?q=%s"
+          },
+          {
+            "enabled": true,
+            "name": "ChatGPT",
+            "url": "https://chatgpt.com/?q=%s"
+          },
+          {
+            "enabled": true,
+            "name": "Claude",
+            "url": "https://claude.ai/new?q=%s"
+          },
+          {
+            "enabled": true,
+            "name": "Perplexity",
+            "url": "https://www.perplexity.ai/search?q=%s"
+          },
+          {
+            "enabled": false,
+            "name": "Copilot",
+            "url": "https://copilot.microsoft.com/?q=%s"
+          },
+          {
+            "enabled": true,
+            "name": "YouTube",
+            "url": "https://www.youtube.com/results?search_query=%s"
+          },
+          {
+            "enabled": false,
+            "name": "GitHub",
+            "url": "https://github.com/search?q=%s"
+          }
+        ],
+        "searchStyle": "classic"
+      },
+      "instanceId": "search-1",
+      "type": "search"
+    },
+    {
+      "config": {
+        "bookmarks": [
+          {
+            "name": "GitHub",
+            "url": "https://github.com"
+          },
+          {
+            "name": "GitLab",
+            "url": "https://gitlab.com"
+          },
+          {
+            "name": "Stack Overflow",
+            "url": "https://stackoverflow.com"
+          },
+          {
+            "name": "MDN",
+            "url": "https://developer.mozilla.org"
+          },
+          {
+            "name": "Hacker News",
+            "url": "https://news.ycombinator.com"
+          },
+          {
+            "name": "YouTube",
+            "url": "https://youtube.com"
+          },
+          {
+            "name": "Gmail",
+            "url": "https://mail.google.com"
+          },
+          {
+            "name": "Google Drive",
+            "url": "https://drive.google.com"
+          },
+          {
+            "name": "Reddit",
+            "url": "https://reddit.com"
+          },
+          {
+            "name": "X",
+            "url": "https://x.com"
+          },
+          {
+            "name": "Wikipedia",
+            "url": "https://wikipedia.org"
+          },
+          {
+            "name": "Notion",
+            "url": "https://notion.so"
+          }
+        ],
+        "bookmarksStyle": "classic"
+      },
+      "instanceId": "bookmarks-1",
+      "type": "bookmarks"
+    }
+  ]
+}

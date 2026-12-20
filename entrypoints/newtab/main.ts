@@ -1,14 +1,15 @@
-import { loadSettings, saveSettings } from '~~/core/storage.js'
-import { getWidget } from '~~/core/registry.js'
-import { applyBackground } from '~~/core/theme.js'
-import { applyGroupLayout, applyWidgetLayout, setWidgetGap } from '~~/core/layout.js'
-import { mountSettings, openPanelWithDraft as openPanel } from '~~/core/settings.js'
-import { mountSetupWizard } from '~~/core/setupWizard.js'
-import { applyWidgetCSS } from '~~/core/customCSS.js'
-import { applyWidgetStyle } from '~~/core/widgetStyle.js'
+import { loadSettings, saveSettings } from '~~/core/storage'
+import { getWidget } from '~~/core/registry'
+import { applyBackground } from '~~/core/theme'
+import { applyGroupLayout, applyWidgetLayout, setWidgetGap } from '~~/core/layout'
+import { mountSettings, openPanelWithDraft as openPanel } from '~~/core/settings'
+import { mountSetupWizard } from '~~/core/setupWizard'
+import { applyWidgetCSS } from '~~/core/customCSS'
+import { applyWidgetStyle } from '~~/core/widgetStyle'
+import { isRecord } from '~~/core/config'
+import type { Settings, WidgetInstance } from '~~/core/types'
 
-/** @param {import('~~/core/types.js').Settings} settings */
-function seedSettings(settings) {
+function seedSettings(settings: Settings): void {
   settings.background ??= { type: 'color', value: 'hsl(220 15% 15%)' }
   settings.widgets ??= [
     { instanceId: 'clock-1', type: 'clock', config: {} },
@@ -35,8 +36,7 @@ function seedSettings(settings) {
   container.id = 'widgets'
   document.body.append(container)
 
-  /** @type {Record<string, HTMLElement>} */
-  const groupContainers = {}
+  const groupContainers: Record<string, HTMLElement> = {}
   for (const [name, g] of Object.entries(settings.groups || {})) {
     const gc = document.createElement('div')
     gc.className = 'widget-group'
@@ -46,10 +46,8 @@ function seedSettings(settings) {
     groupContainers[name] = gc
   }
 
-  /** @type {import('~~/core/types.js').WidgetInstance[]} */
-  const ungrouped = []
-  /** @type {import('~~/core/types.js').WidgetInstance[]} */
-  const grouped = []
+  const ungrouped: WidgetInstance[] = []
+  const grouped: WidgetInstance[] = []
   for (const instance of settings.widgets || []) {
     const wg = instance.config?.group
     if (wg && groupContainers[wg]) {
@@ -59,14 +57,13 @@ function seedSettings(settings) {
     }
   }
 
-  /**
-   * @param {HTMLElement} parent
-   * @param {import('~~/core/types.js').WidgetInstance} instance
-   * @param {number} index
-   * @param {number} total
-   * @param {string} [extraClass]
-   */
-  function mount(parent, instance, index, total, extraClass) {
+  function mount(
+    parent: HTMLElement,
+    instance: WidgetInstance,
+    index: number,
+    total: number,
+    extraClass?: string
+  ): HTMLDivElement | null {
     const widget = getWidget(instance.type)
     if (!widget) return null
 
@@ -77,7 +74,7 @@ function seedSettings(settings) {
     applyWidgetLayout(box, instance.config, index, total)
     applyWidgetStyle(box, settings.widgetStyle, instance.config?.style)
     parent.append(box)
-    widget.render(box, instance.config)
+    widget.render(box, instance.config ?? {})
     applyWidgetCSS(instance.instanceId, instance.config?.customCSS)
     return box
   }
@@ -87,7 +84,9 @@ function seedSettings(settings) {
   })
 
   for (const instance of grouped) {
-    mount(groupContainers[instance.config.group], instance, 0, 1, 'widget-grouped')
+    const groupName = instance.config?.group
+    const parent = groupName ? groupContainers[groupName] : undefined
+    if (parent) mount(parent, instance, 0, 1, 'widget-grouped')
   }
 
   mountSettings()
@@ -102,7 +101,7 @@ function seedSettings(settings) {
     openPanel()
   }
 
-  browser.runtime.onMessage.addListener((msg) => {
-    if (msg && msg.action === 'openSettings') openPanel()
+  browser.runtime.onMessage.addListener((msg: unknown) => {
+    if (isRecord(msg) && msg.action === 'openSettings') openPanel()
   })
 })()

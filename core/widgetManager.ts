@@ -1,24 +1,37 @@
-import { getWidget, registry } from './registry.js'
-import { renderSchemaForm } from './schemaForm.js'
-import { currentCSSForWidget } from './customCSS.js'
-import { renderWidgetStyleForm } from './styleForm.js'
+import { getWidget, registry } from './registry'
+import { renderSchemaForm } from './schemaForm'
+import { currentCSSForWidget } from './customCSS'
+import { renderWidgetStyleForm } from './styleForm'
+import { setWidgetStyleField } from './widgetStyle'
+import type { Field, RegisteredWidget, Settings, WidgetInstance } from './types'
 
-let expandedId = null
+let expandedId: string | null = null
+
+type DraftChangeHandler = (
+  instance?: WidgetInstance,
+  groupName?: string,
+  changedKey?: string
+) => void
 
 /**
  * Merged view of a widget's effective config, so form controls show the
  * value that will actually be used rather than falling back to the
  * schema minimum.
- *
- * @param {import('./types.js').WidgetDefinition} def
- * @param {import('./types.js').WidgetInstance} instance
  */
-function formValues(def, instance) {
+function formValues(
+  def: RegisteredWidget,
+  instance: WidgetInstance
+): Record<string, unknown> {
   return { ...(def.defaults || {}), ...(instance.config || {}) }
 }
 
-function renderGroups(content, draft, onChange, onRerender) {
-  const groups = draft.groups || {}
+function renderGroups(
+  content: HTMLElement,
+  draft: Settings,
+  onChange: DraftChangeHandler,
+  onRerender: () => void
+): void {
+  const groups = (draft.groups ??= {})
   const names = Object.keys(groups)
 
   const section = document.createElement('div')
@@ -38,6 +51,7 @@ function renderGroups(content, draft, onChange, onRerender) {
 
   for (const name of names) {
     const g = groups[name]
+    if (!g) continue
     const card = document.createElement('div')
     card.className = 'wm-group-card'
 
@@ -54,13 +68,13 @@ function renderGroups(content, draft, onChange, onRerender) {
         nameInput.value = name
         return
       }
-      if (draft.groups[newName]) {
+      if (groups[newName]) {
         nameInput.value = name
         return
       }
-      draft.groups[newName] = draft.groups[name]
-      delete draft.groups[name]
-      for (const w of draft.widgets) {
+      groups[newName] = g
+      delete groups[name]
+      for (const w of draft.widgets || []) {
         if (w.config?.group === name) w.config.group = newName
       }
       onChange()
@@ -71,8 +85,8 @@ function renderGroups(content, draft, onChange, onRerender) {
     del.className = 'wm-group-del'
     del.textContent = 'Delete'
     del.addEventListener('click', () => {
-      delete draft.groups[name]
-      for (const w of draft.widgets) {
+      delete groups[name]
+      for (const w of draft.widgets || []) {
         if (w.config?.group === name) w.config.group = ''
       }
       onChange()
@@ -84,21 +98,26 @@ function renderGroups(content, draft, onChange, onRerender) {
     const sliders = document.createElement('div')
     sliders.className = 'wm-group-sliders'
 
-    /** @type {import('./types.js').Field[]} */
-const xSchema = [{ key: 'positionX', label: 'X Position %', type: 'range', min: 0, max: 100, step: 1 }]
-    const xForm = renderSchemaForm(xSchema, g, (key, val) => {
-      draft.groups[name][key] = val
+    const updateGroupPosition = (key: string, val: unknown): void => {
+      if (typeof val !== 'number' || !Number.isFinite(val)) return
+      const group = groups[name]
+      if (!group) return
+      if (key === 'positionX') group.positionX = val
+      else if (key === 'positionY') group.positionY = val
       onChange(undefined, name)
-    })
-    /** @type {import('./types.js').Field[]} */
-    const ySchema = [{ key: 'positionY', label: 'Y Position %', type: 'range', min: 0, max: 100, step: 1 }]
-    const yForm = renderSchemaForm(ySchema, g, (key, val) => {
-      draft.groups[name][key] = val
-      onChange(undefined, name)
-    })
+    }
+
+    const xSchema: Field[] = [
+      { key: 'positionX', label: 'X Position %', type: 'range', min: 0, max: 100, step: 1 }
+    ]
+    const xForm = renderSchemaForm(xSchema, g, updateGroupPosition)
+    const ySchema: Field[] = [
+      { key: 'positionY', label: 'Y Position %', type: 'range', min: 0, max: 100, step: 1 }
+    ]
+    const yForm = renderSchemaForm(ySchema, g, updateGroupPosition)
     sliders.append(xForm, yForm)
 
-    const members = draft.widgets.filter(w => w.config?.group === name)
+    const members = (draft.widgets || []).filter(w => w.config?.group === name)
     const count = document.createElement('div')
     count.className = 'wm-group-count'
     count.textContent = members.length ? `${members.length} widget${members.length > 1 ? 's' : ''}` : 'No widgets assigned'
@@ -118,9 +137,8 @@ const xSchema = [{ key: 'positionX', label: 'X Position %', type: 'range', min: 
   addBtn.textContent = '+ Add'
   addBtn.addEventListener('click', () => {
     const name = addInput.value.trim()
-    if (!name || draft.groups[name]) return
-    draft.groups = draft.groups || {}
-    draft.groups[name] = { positionX: 50, positionY: 50 }
+    if (!name || groups[name]) return
+    groups[name] = { positionX: 50, positionY: 50 }
     addInput.value = ''
     onChange()
     onRerender()
@@ -134,9 +152,14 @@ const xSchema = [{ key: 'positionX', label: 'X Position %', type: 'range', min: 
   content.append(section)
 }
 
-function renderList(content, draft, onChange, onRerender) {
-  const widgets = draft.widgets || []
-  const groups = draft.groups || {}
+function renderList(
+  content: HTMLElement,
+  draft: Settings,
+  onChange: DraftChangeHandler,
+  onRerender: () => void
+): void {
+  const widgets = (draft.widgets ??= [])
+  const groups = (draft.groups ??= {})
   const groupNames = Object.keys(groups)
 
   // Add widget dropdown
@@ -160,7 +183,7 @@ function renderList(content, draft, onChange, onRerender) {
     const type = select.value
     if (!type) return
     const id = type + '-' + Date.now()
-    draft.widgets.push({ instanceId: id, type, config: {} })
+    widgets.push({ instanceId: id, type, config: {} })
     select.selectedIndex = 0
     onChange()
     onRerender()
@@ -202,7 +225,13 @@ function renderList(content, draft, onChange, onRerender) {
   }
 }
 
-function createWidgetRow(instance, draft, onChange, onRerender, isGrouped) {
+function createWidgetRow(
+  instance: WidgetInstance,
+  draft: Settings,
+  onChange: DraftChangeHandler,
+  onRerender: () => void,
+  isGrouped: boolean
+): Node {
   const def = getWidget(instance.type)
   if (!def) return document.createDocumentFragment()
 
@@ -222,9 +251,13 @@ function createWidgetRow(instance, draft, onChange, onRerender, isGrouped) {
   moveUp.textContent = '▲'
   moveUp.addEventListener('click', (e) => {
     e.stopPropagation()
-    const i = draft.widgets.findIndex(w => w.instanceId === instance.instanceId)
-    if (i > 0) {
-      [draft.widgets[i - 1], draft.widgets[i]] = [draft.widgets[i], draft.widgets[i - 1]]
+    const widgets = draft.widgets || []
+    const i = widgets.findIndex(w => w.instanceId === instance.instanceId)
+    const prev = widgets[i - 1]
+    const current = widgets[i]
+    if (i > 0 && prev && current) {
+      widgets[i - 1] = current
+      widgets[i] = prev
       onChange()
       onRerender()
     }
@@ -234,9 +267,13 @@ function createWidgetRow(instance, draft, onChange, onRerender, isGrouped) {
   moveDown.textContent = '▼'
   moveDown.addEventListener('click', (e) => {
     e.stopPropagation()
-    const i = draft.widgets.findIndex(w => w.instanceId === instance.instanceId)
-    if (i < draft.widgets.length - 1) {
-      [draft.widgets[i], draft.widgets[i + 1]] = [draft.widgets[i + 1], draft.widgets[i]]
+    const widgets = draft.widgets || []
+    const i = widgets.findIndex(w => w.instanceId === instance.instanceId)
+    const current = widgets[i]
+    const next = widgets[i + 1]
+    if (i >= 0 && i < widgets.length - 1 && current && next) {
+      widgets[i] = next
+      widgets[i + 1] = current
       onChange()
       onRerender()
     }
@@ -246,7 +283,7 @@ function createWidgetRow(instance, draft, onChange, onRerender, isGrouped) {
   remove.textContent = '✕'
   remove.addEventListener('click', (e) => {
     e.stopPropagation()
-    draft.widgets = draft.widgets.filter(w => w.instanceId !== instance.instanceId)
+    draft.widgets = (draft.widgets || []).filter(w => w.instanceId !== instance.instanceId)
     onChange()
     onRerender()
   })
@@ -273,8 +310,7 @@ function createWidgetRow(instance, draft, onChange, onRerender, isGrouped) {
     layoutTitle.textContent = 'Layout'
     layoutSection.append(layoutTitle)
 
-    /** @type {import('./types.js').Field[]} */
-    const layoutSchema = []
+    const layoutSchema: Field[] = []
     if (groupNames.length > 0) {
       layoutSchema.push({ key: 'group', label: 'Group', type: 'select', options: ['(none)', ...groupNames] })
     }
@@ -290,11 +326,11 @@ function createWidgetRow(instance, draft, onChange, onRerender, isGrouped) {
     )
 
     const layoutForm = renderSchemaForm(layoutSchema, values, (key, val) => {
-      const inst = draft.widgets.find(w => w.instanceId === instance.instanceId)
+      const inst = (draft.widgets || []).find(w => w.instanceId === instance.instanceId)
       if (inst) {
-        inst.config = inst.config || {}
+        inst.config ??= {}
         if (key === 'group') {
-          inst.config.group = val === '(none)' ? '' : val
+          inst.config.group = val === '(none)' || typeof val !== 'string' ? '' : val
         } else {
           inst.config[key] = val
         }
@@ -313,14 +349,13 @@ function createWidgetRow(instance, draft, onChange, onRerender, isGrouped) {
     spacingTitle.textContent = 'Spacing'
     spacingSection.append(spacingTitle)
 
-    /** @type {import('./types.js').Field[]} */
-    const spacingSchema = [
+    const spacingSchema: Field[] = [
       { key: 'margin', label: 'Margin px', type: 'range', min: 0, max: 50, step: 2 }
     ]
     const spacingForm = renderSchemaForm(spacingSchema, values, (key, val) => {
-      const inst = draft.widgets.find(w => w.instanceId === instance.instanceId)
+      const inst = (draft.widgets || []).find(w => w.instanceId === instance.instanceId)
       if (inst) {
-        inst.config = inst.config || {}
+        inst.config ??= {}
         inst.config[key] = val
         onChange(inst, key)
       }
@@ -342,7 +377,7 @@ function createWidgetRow(instance, draft, onChange, onRerender, isGrouped) {
       resetBtn.textContent = 'Reset to global'
       resetBtn.addEventListener('click', (e) => {
         e.stopPropagation()
-        const inst = draft.widgets.find(w => w.instanceId === instance.instanceId)
+        const inst = (draft.widgets || []).find(w => w.instanceId === instance.instanceId)
         if (!inst) return
         if (inst.config) delete inst.config.style
         onChange(inst, 'style')
@@ -353,11 +388,11 @@ function createWidgetRow(instance, draft, onChange, onRerender, isGrouped) {
     styleSection.append(styleTitleRow)
 
     const styleForm = renderWidgetStyleForm(instance.config?.style, (key, val) => {
-      const inst = draft.widgets.find(w => w.instanceId === instance.instanceId)
+      const inst = (draft.widgets || []).find(w => w.instanceId === instance.instanceId)
       if (inst) {
-        inst.config = inst.config || {}
-        inst.config.style = inst.config.style || {}
-        inst.config.style[key] = val
+        inst.config ??= {}
+        inst.config.style ??= {}
+        setWidgetStyleField(inst.config.style, key, val)
         onChange(inst, 'style')
       }
     }, draft.widgetStyle)
@@ -373,27 +408,26 @@ function createWidgetRow(instance, draft, onChange, onRerender, isGrouped) {
       widgetSection.append(widgetTitle)
 
       const widgetForm = renderSchemaForm(def.settingsSchema, values, (key, val) => {
-        const inst = draft.widgets.find(w => w.instanceId === instance.instanceId)
+        const inst = (draft.widgets || []).find(w => w.instanceId === instance.instanceId)
         if (inst) {
-          inst.config = inst.config || {}
+          inst.config ??= {}
           inst.config[key] = val
           onChange(inst, key)
         }
       })
       widgetSection.append(widgetForm)
 
-      const box = /** @type {HTMLElement | null} */ (
-        document.querySelector('.widget[data-instance-id="' + CSS.escape(instance.instanceId) + '"]')
+      const box = document.querySelector<HTMLElement>(
+        '.widget[data-instance-id="' + CSS.escape(instance.instanceId) + '"]'
       )
       const cssValues = { ...values, customCSS: instance.config?.customCSS ?? currentCSSForWidget(box) }
-      /** @type {import('./types.js').Field[]} */
-      const cssSchema = [
+      const cssSchema: Field[] = [
         { key: 'customCSS', label: 'Custom CSS', type: 'textarea', rows: 8, placeholder: '.bookmark-tile { background: ... }' }
       ]
       const cssForm = renderSchemaForm(cssSchema, cssValues, (key, val) => {
-        const inst = draft.widgets.find(w => w.instanceId === instance.instanceId)
+        const inst = (draft.widgets || []).find(w => w.instanceId === instance.instanceId)
         if (inst) {
-          inst.config = inst.config || {}
+          inst.config ??= {}
           inst.config[key] = val
           onChange(inst, key)
         }
@@ -414,10 +448,14 @@ function createWidgetRow(instance, draft, onChange, onRerender, isGrouped) {
   return row
 }
 
-export function mountWidgetManager(content, draft, onChange) {
+export function mountWidgetManager(
+  content: HTMLElement,
+  draft: Settings,
+  onChange: DraftChangeHandler
+): void {
   content.innerHTML = ''
 
-  const onRerender = () => {
+  const onRerender = (): void => {
     content.innerHTML = ''
     renderGroups(content, draft, onChange, onRerender)
     renderList(content, draft, onChange, onRerender)

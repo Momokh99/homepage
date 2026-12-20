@@ -1,8 +1,24 @@
-/**
- * @param {unknown} raw
- * @returns {string | null}
- */
-function normalizeUrl(raw) {
+import { isRecord } from '../core/config'
+import type { RegisteredWidget, WidgetConfig } from '../core/types'
+
+export type Bookmark = {
+  name: string
+  url: string
+}
+
+type BookmarkStyle = 'classic' | 'icons' | 'cards' | 'glass' | 'minimal'
+type BookmarkOrientation = 'grid' | 'horizontal' | 'vertical'
+
+type BookmarkConfig = {
+  bookmarks: Bookmark[]
+  bookmarksStyle: BookmarkStyle
+  columns: number
+  orientation: BookmarkOrientation
+  openInNewTab: boolean
+  showTitle: boolean
+}
+
+function normalizeUrl(raw: unknown): string | null {
   if (typeof raw !== 'string' || !raw.trim()) return null
   const trimmed = raw.trim()
   const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(trimmed) ? trimmed : 'https://' + trimmed
@@ -13,12 +29,16 @@ function normalizeUrl(raw) {
   }
 }
 
-/**
- * @param {{name?: string}} bm
- * @param {string | null} url
- * @returns {HTMLElement}
- */
-function createIcon(bm, url) {
+function hostnameOf(url: string | null): string {
+  if (!url) return ''
+  try {
+    return new URL(url).hostname
+  } catch {
+    return ''
+  }
+}
+
+function createIcon(bm: { name?: string }, url: string | null): HTMLElement {
   const letter = document.createElement('span')
   letter.className = 'bookmark-letter'
   letter.textContent = (bm.name || hostnameOf(url) || '?').charAt(0).toUpperCase()
@@ -36,25 +56,14 @@ function createIcon(bm, url) {
 }
 
 /**
- * @param {string | null} url
- * @returns {string}
- */
-function hostnameOf(url) {
-  if (!url) return ''
-  try {
-    return new URL(url).hostname
-  } catch {
-    return ''
-  }
-}
-
-/**
  * Catalog offered in the setup wizard. Entries flagged `suggested` are
  * preloaded for users who skip the wizard.
- *
- * @type {{ name: string, url: string, suggested?: boolean }[]}
  */
-export const BOOKMARK_SUGGESTIONS = [
+export const BOOKMARK_SUGGESTIONS: readonly {
+  name: string
+  url: string
+  suggested?: boolean
+}[] = [
   { name: 'GitHub', url: 'https://github.com', suggested: true },
   { name: 'GitLab', url: 'https://gitlab.com', suggested: true },
   { name: 'Stack Overflow', url: 'https://stackoverflow.com', suggested: true },
@@ -81,13 +90,13 @@ export const BOOKMARK_SUGGESTIONS = [
   { name: 'Proton Mail', url: 'https://mail.proton.me' }
 ]
 
-/** @type {{ name: string, url: string }[]} */
-const DEFAULT_BOOKMARKS = BOOKMARK_SUGGESTIONS
+const DEFAULT_BOOKMARKS: readonly Bookmark[] = BOOKMARK_SUGGESTIONS
   .filter(s => s.suggested)
   .map(({ name, url }) => ({ name, url }))
 
-/** @type {{ id: string, label: string }[]} */
-export const BOOKMARK_STYLES = [
+export const BOOKMARK_DEFAULT_BOOKMARKS: readonly Bookmark[] = DEFAULT_BOOKMARKS
+
+export const BOOKMARK_STYLES: readonly { id: BookmarkStyle; label: string }[] = [
   { id: 'classic', label: 'Classic' },
   { id: 'icons', label: 'Icons Only' },
   { id: 'cards', label: 'Cards' },
@@ -95,14 +104,62 @@ export const BOOKMARK_STYLES = [
   { id: 'minimal', label: 'Minimal' }
 ]
 
+const BOOKMARK_STYLE_IDS = BOOKMARK_STYLES.map(s => s.id)
+
+const BOOKMARK_DEFAULTS: BookmarkConfig = {
+  bookmarks: DEFAULT_BOOKMARKS.map(b => ({ ...b })),
+  bookmarksStyle: 'classic',
+  columns: 5,
+  orientation: 'grid',
+  openInNewTab: true,
+  showTitle: true
+}
+
+function isBookmarkStyle(value: unknown): value is BookmarkStyle {
+  return (
+    typeof value === 'string' &&
+    (BOOKMARK_STYLE_IDS as readonly string[]).includes(value)
+  )
+}
+
+function isOrientation(value: unknown): value is BookmarkOrientation {
+  return value === 'grid' || value === 'horizontal' || value === 'vertical'
+}
+
+function parseBookmark(raw: unknown): Bookmark | null {
+  if (!isRecord(raw)) return null
+  return {
+    name: typeof raw.name === 'string' ? raw.name : '',
+    url: typeof raw.url === 'string' ? raw.url : ''
+  }
+}
+
+function readBookmarkConfig(raw: WidgetConfig): BookmarkConfig {
+  const bookmarks = Array.isArray(raw.bookmarks)
+    ? raw.bookmarks
+        .map(parseBookmark)
+        .filter((b): b is Bookmark => b !== null)
+    : BOOKMARK_DEFAULTS.bookmarks.map(b => ({ ...b }))
+  const columns = Number(raw.columns)
+  return {
+    bookmarks,
+    bookmarksStyle: isBookmarkStyle(raw.bookmarksStyle)
+      ? raw.bookmarksStyle
+      : BOOKMARK_DEFAULTS.bookmarksStyle,
+    columns: Number.isFinite(columns) && columns > 0 ? columns : BOOKMARK_DEFAULTS.columns,
+    orientation: isOrientation(raw.orientation) ? raw.orientation : BOOKMARK_DEFAULTS.orientation,
+    openInNewTab: typeof raw.openInNewTab === 'boolean'
+      ? raw.openInNewTab
+      : BOOKMARK_DEFAULTS.openInNewTab,
+    showTitle: typeof raw.showTitle === 'boolean' ? raw.showTitle : BOOKMARK_DEFAULTS.showTitle
+  }
+}
+
 /**
  * Renders a static, non-interactive bookmarks sample into a preview box for
  * the setup wizard's preset tiles.
- *
- * @param {HTMLElement} box
- * @param {string} preset
  */
-export function renderBookmarksPreview(box, preset) {
+export function renderBookmarksPreview(box: HTMLElement, preset: string): void {
   box.classList.add('bookmarks-preview', 'bookmark-style-' + preset)
   const grid = document.createElement('div')
   grid.className = 'bookmarks-grid'
@@ -124,18 +181,10 @@ export function renderBookmarksPreview(box, preset) {
   box.append(grid)
 }
 
-/** @type {import('../core/types.js').WidgetDefinition} */
-export const bookmarksWidget = {
+export const bookmarksWidget: RegisteredWidget = {
   id: 'bookmarks',
   name: 'Bookmarks',
-  defaults: {
-    bookmarks: DEFAULT_BOOKMARKS,
-    bookmarksStyle: 'classic',
-    columns: 5,
-    orientation: 'grid',
-    openInNewTab: true,
-    showTitle: true
-  },
+  defaults: BOOKMARK_DEFAULTS,
   settingsSchema: [
     {
       key: 'bookmarksStyle',
@@ -155,10 +204,10 @@ export const bookmarksWidget = {
       ]
     }
   ],
-  render(box, config) {
-    const conf = { ...this.defaults, ...config }
-    const list = conf.bookmarks || []
-    const style = conf.bookmarksStyle || 'classic'
+  render(box, rawConfig) {
+    const conf = readBookmarkConfig(rawConfig)
+    const list = conf.bookmarks
+    const style = conf.bookmarksStyle
 
     for (const cls of Array.from(box.classList)) {
       if (cls.startsWith('bookmark-style-')) box.classList.remove(cls)
@@ -175,7 +224,7 @@ export const bookmarksWidget = {
 
     const grid = document.createElement('div')
     grid.className = 'bookmarks-grid'
-    grid.style.setProperty('--cols', conf.columns)
+    grid.style.setProperty('--cols', String(conf.columns))
 
     if (conf.orientation === 'horizontal') {
       grid.style.display = 'flex'

@@ -1,18 +1,36 @@
-import { renderSchemaForm } from './schemaForm.js'
+import { renderSchemaForm } from './schemaForm'
 import {
   saveImageBlob,
   loadImageBlob,
   saveVideoBlob,
   loadVideoBlob,
   deleteVideoBlob
-} from './imageStore.js'
-import { MAX_VIDEO_BYTES, validateVideoFile } from './mediaLimits.js'
+} from './imageStore'
+import { MAX_VIDEO_BYTES, validateVideoFile } from './mediaLimits'
+import type { PreviewResources } from './previewUrls'
+import type { BackgroundAnimation, BackgroundConfig, Field } from './types'
 
-/** @type {readonly string[]} */
-export const BACKGROUND_TYPES = ['color', 'image', 'video']
+export const BACKGROUND_TYPES = ['color', 'image', 'video'] as const
 
 const VIDEO_HINT =
   'Muted loop, max 100 MB. Short seamless 720p clips look best. Playback pauses automatically with Reduce Motion.'
+
+export interface BackgroundControlOptions {
+  previews: PreviewResources
+  apply: () => void | Promise<void>
+  rerender: () => void
+  allowRemoveVideo?: boolean
+}
+
+function isBackgroundAnimation(value: string): value is BackgroundAnimation {
+  return (
+    value === 'none' ||
+    value === 'gradient' ||
+    value === 'stars' ||
+    value === 'waves' ||
+    value === 'shooting'
+  )
+}
 
 /**
  * Renders the shared Appearance/Background controls (type, animation, colour,
@@ -20,17 +38,12 @@ const VIDEO_HINT =
  *
  * Mutates `background` in place and calls `apply`/`rerender` so both the
  * settings panel and the setup wizard stay in sync with the same behavior.
- *
- * @param {HTMLElement} container
- * @param {import('./types.js').BackgroundConfig} background
- * @param {{
- *   previews: ReturnType<typeof import('./previewUrls.js').createPreviewResources>,
- *   apply: () => void | Promise<void>,
- *   rerender: () => void,
- *   allowRemoveVideo?: boolean
- * }} options
  */
-export function renderBackgroundControls(container, background, options) {
+export function renderBackgroundControls(
+  container: HTMLElement,
+  background: BackgroundConfig,
+  options: BackgroundControlOptions
+): void {
   const { previews, apply, rerender, allowRemoveVideo = false } = options
   const previewGen = previews.generation()
 
@@ -48,9 +61,8 @@ export function renderBackgroundControls(container, background, options) {
     typeSelect.append(option)
   }
   typeSelect.addEventListener('change', () => {
-    const next = /** @type {import('./types.js').BackgroundConfig['type']} */ (
-      BACKGROUND_TYPES.includes(typeSelect.value) ? typeSelect.value : 'color'
-    )
+    const value = typeSelect.value
+    const next = value === 'color' || value === 'image' || value === 'video' ? value : 'color'
     background.type = next
     apply()
     rerender()
@@ -65,8 +77,7 @@ export function renderBackgroundControls(container, background, options) {
     animLabel.className = 'schema-label'
     animLabel.textContent = 'Animation'
     const animSelect = document.createElement('select')
-    /** @type {{label: string, options: string[]}[]} */
-    const animGroups = [
+    const animGroups: { label: string; options: string[] }[] = [
       { label: 'Light', options: ['none', 'gradient', 'stars'] },
       { label: 'Heavy', options: ['waves', 'shooting'] }
     ]
@@ -83,7 +94,7 @@ export function renderBackgroundControls(container, background, options) {
       animSelect.append(groupEl)
     }
     animSelect.addEventListener('change', () => {
-      background.animation = /** @type {any} */ (animSelect.value)
+      if (isBackgroundAnimation(animSelect.value)) background.animation = animSelect.value
       apply()
     })
     animRow.append(animLabel, animSelect)
@@ -91,10 +102,9 @@ export function renderBackgroundControls(container, background, options) {
   }
 
   if ((background.type || 'color') === 'color') {
-    /** @type {import('./types.js').Field[]} */
-    const colorSchema = [{ key: 'value', label: 'Color', type: 'color' }]
+    const colorSchema: Field[] = [{ key: 'value', label: 'Color', type: 'color' }]
     container.append(renderSchemaForm(colorSchema, background, (_key, val) => {
-      background.value = /** @type {string} */ (val)
+      background.value = typeof val === 'string' ? val : ''
       apply()
     }))
   }
@@ -109,26 +119,25 @@ export function renderBackgroundControls(container, background, options) {
     )
   }
 
-  /** @type {import('./types.js').Field[]} */
-  const slidersSchema = [
+  const slidersSchema: Field[] = [
     { key: 'blur', label: 'Blur', type: 'range', min: 0, max: 20, step: 1 },
     { key: 'dim', label: 'Dim', type: 'range', min: 0, max: 80, step: 5 }
   ]
   container.append(renderSchemaForm(slidersSchema, background, (key, val) => {
-    background[key] = /** @type {any} */ (val)
+    if (typeof val !== 'number' || !Number.isFinite(val)) return
+    if (key === 'blur') background.blur = val
+    else if (key === 'dim') background.dim = val
     apply()
   }))
 }
 
-/**
- * @param {import('./types.js').BackgroundConfig} background
- * @param {ReturnType<typeof import('./previewUrls.js').createPreviewResources>} previews
- * @param {number} previewGen
- * @param {() => void | Promise<void>} apply
- * @param {() => void} rerender
- * @returns {HTMLElement}
- */
-function renderImageUpload(background, previews, previewGen, apply, rerender) {
+function renderImageUpload(
+  background: BackgroundConfig,
+  previews: PreviewResources,
+  previewGen: number,
+  apply: () => void | Promise<void>,
+  rerender: () => void
+): HTMLElement {
   const fileSection = document.createElement('div')
   fileSection.className = 'appearance-file-upload'
 
@@ -155,7 +164,7 @@ function renderImageUpload(background, previews, previewGen, apply, rerender) {
   const preview = document.createElement('div')
   preview.className = 'appearance-image-preview'
   const img = document.createElement('img')
-  loadImageBlob().then(blob => {
+  void loadImageBlob().then(blob => {
     if (!previews.isCurrent(previewGen) || !blob) return
     img.src = previews.add(blob)
     preview.append(img)
@@ -165,16 +174,14 @@ function renderImageUpload(background, previews, previewGen, apply, rerender) {
   return fileSection
 }
 
-/**
- * @param {import('./types.js').BackgroundConfig} background
- * @param {ReturnType<typeof import('./previewUrls.js').createPreviewResources>} previews
- * @param {number} previewGen
- * @param {() => void | Promise<void>} apply
- * @param {() => void} rerender
- * @param {boolean} allowRemove
- * @returns {HTMLElement}
- */
-function renderVideoUpload(background, previews, previewGen, apply, rerender, allowRemove) {
+function renderVideoUpload(
+  background: BackgroundConfig,
+  previews: PreviewResources,
+  previewGen: number,
+  apply: () => void | Promise<void>,
+  rerender: () => void,
+  allowRemove: boolean
+): HTMLElement {
   const fileSection = document.createElement('div')
   fileSection.className = 'appearance-file-upload'
 
@@ -231,7 +238,7 @@ function renderVideoUpload(background, previews, previewGen, apply, rerender, al
 
   const info = document.createElement('div')
   info.className = 'appearance-video-info'
-  let removeBtn = null
+  let removeBtn: HTMLButtonElement | null = null
   if (allowRemove) {
     removeBtn = document.createElement('button')
     removeBtn.type = 'button'
@@ -253,7 +260,7 @@ function renderVideoUpload(background, previews, previewGen, apply, rerender, al
   video.autoplay = true
   video.playsInline = true
   video.setAttribute('playsinline', '')
-  loadVideoBlob().then(blob => {
+  void loadVideoBlob().then(blob => {
     if (!previews.isCurrent(previewGen) || !blob) return
     video.src = previews.add(blob)
     preview.append(video)

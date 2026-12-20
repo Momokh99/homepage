@@ -3,12 +3,13 @@
  *
  * Each preset fills `settings.widgetStyle`; individual controls stay editable
  * afterwards and per-widget overrides still win.
- *
  * @module stylePresets
  */
 
-/** @type {{ id: string, label: string, style: import('./types.js').WidgetStyle }[]} */
-export const WIDGET_STYLE_PRESETS = [
+import { isWidgetStyleKey } from './widgetStyle'
+import type { WidgetStyle } from './types'
+
+export const WIDGET_STYLE_PRESETS: { id: string; label: string; style: WidgetStyle }[] = [
   { id: 'default', label: 'Default', style: {} },
   {
     id: 'minimal',
@@ -47,17 +48,13 @@ export const WIDGET_STYLE_PRESETS = [
   }
 ]
 
-/**
- * @param {import('./types.js').WidgetStyle | undefined} current
- * @returns {string | null}
- */
-function activePresetId(current) {
-  const style = /** @type {Record<string, any>} */ (current || {})
+function activePresetId(current: WidgetStyle | undefined): string | null {
+  const style = current ?? {}
   if (Object.keys(style).length === 0) return 'default'
   for (const preset of WIDGET_STYLE_PRESETS) {
     if (preset.id === 'default') continue
-    const target = /** @type {Record<string, any>} */ (preset.style)
-    const keys = Object.keys(target)
+    const target = preset.style
+    const keys = Object.keys(target).filter(isWidgetStyleKey)
     if (keys.every(key => String(style[key] ?? '') === String(target[key] ?? ''))) {
       return preset.id
     }
@@ -65,12 +62,10 @@ function activePresetId(current) {
   return null
 }
 
-/**
- * @param {import('./types.js').WidgetStyle | undefined} current
- * @param {(style: import('./types.js').WidgetStyle) => void} onApply
- * @returns {HTMLDivElement}
- */
-export function renderStylePresets(current, onApply) {
+export function renderStylePresets(
+  current: WidgetStyle | undefined,
+  onApply: (style: WidgetStyle) => void
+): HTMLDivElement {
   const wrap = document.createElement('div')
   wrap.className = 'style-presets'
 

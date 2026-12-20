@@ -1,20 +1,19 @@
-import { renderSchemaForm } from './schemaForm.js'
-import { DEFAULT_WIDGET_STYLE } from './widgetStyle.js'
+import { renderSchemaForm } from './schemaForm'
+import { DEFAULT_WIDGET_STYLE } from './widgetStyle'
+import type { Field, WidgetStyle } from './types'
 
 /**
  * Renders the typography / scale controls shared by the Appearance tab
  * (global style) and each widget's Style section (per-widget overrides).
- *
- * @param {import('./types.js').WidgetStyle | undefined} style
- * @param {(key: string, value: any) => void} onChange
- * @param {import('./types.js').WidgetStyle | undefined} [baseStyle]
- * @returns {HTMLDivElement}
  */
-export function renderWidgetStyleForm(style, onChange, baseStyle) {
-  const values = { ...DEFAULT_WIDGET_STYLE, ...(baseStyle || {}), ...(style || {}) }
+export function renderWidgetStyleForm(
+  style: WidgetStyle | undefined,
+  onChange: (key: string, value: unknown) => void,
+  baseStyle?: WidgetStyle
+): HTMLDivElement {
+  const values: WidgetStyle = { ...DEFAULT_WIDGET_STYLE, ...(baseStyle ?? {}), ...(style ?? {}) }
 
-  /** @type {import('./types.js').Field[]} */
-  const schema = [
+  const schema: Field[] = [
     {
       key: 'fontFamily',
       label: 'Font Family',

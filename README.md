@@ -1,11 +1,11 @@
 # Homepage
 
 A customizable new tab page browser extension. Replaces the browser's new tab
-with a configurable surface of widgets, written in plain ES modules with no UI
+with a configurable surface of widgets, written in strict TypeScript with no UI
 framework.
 
 Built with [WXT](https://wxt.dev) and distributed as MV3 for both Chrome and
-Firefox. Around 48 kB built, no runtime dependencies.
+Firefox. Around 95 kB built (≈24 kB compressed), no runtime dependencies.
 
 ## Features
 
@@ -100,6 +100,7 @@ not transfer between them. Use **Export / Import** in settings to move them.
 | `npm run dev:firefox` | Firefox with hot module replacement |
 | `npm run build` | Typecheck, then build both targets |
 | `npm run check` | Typecheck only (`tsc --noEmit`) |
+| `npm run smoke` | Browser smoke test against both built targets |
 | `npm run zip` | Zip both targets for distribution |
 | `npm run zip:chrome` | Zip the Chrome build |
 | `npm run zip:firefox` | Zip the Firefox build |
@@ -115,21 +116,25 @@ suppress it.
 
 ```
 entrypoints/
-  background.js        toolbar action → opens settings
-  newtab/              the new tab page (index.html, main.js, style.css)
+  background.ts        toolbar action → opens settings
+  newtab/              the new tab page (index.html, main.ts, style.css)
 core/                  storage, theme, layout, settings, widget manager
 widgets/               one module per widget
+scripts/               browser smoke test (dev-only Playwright)
+fixtures/              real captured settings used by the smoke test
 public/icons/          extension icons
 ```
 
 ## Adding a widget
 
 See [CONTRIBUTING.md](CONTRIBUTING.md#adding-a-widget) for the full guide.
-The short version — widgets are plain objects, no framework, no registration
-step beyond `core/registry.js`:
+The short version — widgets are objects implementing `RegisteredWidget` from
+`core/types.ts`, no framework, no registration step beyond `core/registry.ts`:
 
-```js
-export const notesWidget = {
+```ts
+import type { RegisteredWidget } from '../core/types'
+
+export const notesWidget: RegisteredWidget = {
   id: 'notes',
   name: 'Notes',
   defaults: { text: '' },
@@ -137,21 +142,24 @@ export const notesWidget = {
     { key: 'text', label: 'Text', type: 'text' },
   ],
   render(box, config) {
-    const conf = { ...this.defaults, ...config }
-    box.textContent = conf.text
+    // Stored config is untrusted; coerce each key with a fallback.
+    box.textContent = typeof config.text === 'string' ? config.text : ''
   },
 }
 ```
 
 `settingsSchema` drives the settings UI automatically — a `text`, `textarea`,
 `number`, `range`, `select`, `toggle`, `color`, or `list` field. Register it in
-`core/registry.js`.
+`core/registry.ts`.
 
 ## Testing
 
-There is **no automated test suite**. `npm run check` is a typecheck only, not a
-test runner. All verification is manual — load the extension using the Install
-steps above, then work through the checklist.
+`npm run smoke` loads both built targets (Chrome and Firefox MV3) into a
+headless Chromium via Playwright and verifies first-run seeding, the setup
+wizard, settings open/save persistence, and loading the captured settings
+fixtures. It needs a one-time `npx playwright install chromium` and a fresh
+`npm run build`. The remaining verification is manual — load the extension
+using the Install steps above, then work through the checklist.
 
 | # | Check | Notes |
 | --- | --- | --- |

@@ -1,8 +1,42 @@
-/** @type {WeakMap<HTMLElement, ReturnType<typeof setInterval>>} */
-const timers = new WeakMap()
+import type { RegisteredWidget, WidgetConfig } from '../core/types'
 
-/** @type {{ id: string, label: string }[]} */
-export const CLOCK_STYLES = [
+type ClockStyle =
+  | 'classic'
+  | 'minimal'
+  | 'bold'
+  | 'neon'
+  | 'segmented'
+  | 'flip'
+  | 'terminal'
+  | 'braun'
+  | 'ring'
+  | 'neon-analog'
+
+type ClockFormat = '12h' | '24h'
+
+type ClockConfig = {
+  clockStyle: ClockStyle
+  format: ClockFormat
+  fontSize: number
+  color: string
+}
+
+const CLOCK_STYLE_IDS: readonly ClockStyle[] = [
+  'classic',
+  'minimal',
+  'bold',
+  'neon',
+  'segmented',
+  'flip',
+  'terminal',
+  'braun',
+  'ring',
+  'neon-analog'
+]
+
+const timers = new WeakMap<HTMLElement, ReturnType<typeof setInterval>>()
+
+export const CLOCK_STYLES: readonly { id: ClockStyle; label: string }[] = [
   { id: 'classic', label: 'Classic' },
   { id: 'minimal', label: 'Minimal' },
   { id: 'bold', label: 'Bold' },
@@ -15,13 +49,38 @@ export const CLOCK_STYLES = [
   { id: 'neon-analog', label: 'Analog — Neon' }
 ]
 
-const ANALOG_STYLES = new Set(['braun', 'neon-analog'])
+const ANALOG_STYLES = new Set<ClockStyle>(['braun', 'neon-analog'])
 
-/**
- * @param {Date} date
- * @param {boolean} hour12
- */
-function timeParts(date, hour12) {
+const CLOCK_DEFAULTS: ClockConfig = {
+  clockStyle: 'classic',
+  format: '12h',
+  fontSize: 48,
+  color: 'hsl(0 0% 85%)'
+}
+
+function isClockStyle(value: unknown): value is ClockStyle {
+  return (
+    typeof value === 'string' &&
+    (CLOCK_STYLE_IDS as readonly string[]).includes(value)
+  )
+}
+
+function readClockConfig(raw: WidgetConfig): ClockConfig {
+  const fontSize = Number(raw.fontSize)
+  return {
+    clockStyle: isClockStyle(raw.clockStyle) ? raw.clockStyle : CLOCK_DEFAULTS.clockStyle,
+    format: raw.format === '24h' ? '24h' : '12h',
+    fontSize: Number.isFinite(fontSize) && fontSize > 0 ? fontSize : CLOCK_DEFAULTS.fontSize,
+    color: typeof raw.color === 'string' ? raw.color : CLOCK_DEFAULTS.color
+  }
+}
+
+function timeParts(date: Date, hour12: boolean): {
+  h: string
+  m: string
+  s: string
+  ampm: string
+} {
   let hours = date.getHours()
   const ampm = hours >= 12 ? 'PM' : 'AM'
   if (hour12) hours = hours % 12 || 12
@@ -33,24 +92,14 @@ function timeParts(date, hour12) {
   }
 }
 
-/**
- * @param {string} text
- * @param {string} className
- * @returns {HTMLSpanElement}
- */
-function span(text, className) {
+function span(text: string, className: string): HTMLSpanElement {
   const el = document.createElement('span')
   el.className = className
   el.textContent = text
   return el
 }
 
-/**
- * @param {HTMLElement} box
- * @param {Record<string, any>} conf
- * @returns {() => void}
- */
-function renderDigital(box, conf) {
+function renderDigital(box: HTMLElement, conf: ClockConfig): () => void {
   const hour12 = conf.format === '12h'
 
   if (conf.clockStyle === 'classic') {
@@ -110,7 +159,7 @@ function renderDigital(box, conf) {
 }
 
 /** Segments per digit: a top, b top-right, c bottom-right, d bottom, e bottom-left, f top-left, g middle */
-const SEGMENT_MAP = {
+const SEGMENT_MAP: Record<string, string> = {
   '0': 'abcdef',
   '1': 'bc',
   '2': 'abged',
@@ -123,14 +172,10 @@ const SEGMENT_MAP = {
   '9': 'abcdfg'
 }
 
-/**
- * @returns {{ el: HTMLElement, set: (digit: string) => void }}
- */
-function createSevenDigit() {
+function createSevenDigit(): { el: HTMLElement; set: (digit: string) => void } {
   const el = document.createElement('div')
   el.className = 'seg-digit'
-  /** @type {Record<string, HTMLElement>} */
-  const segs = {}
+  const segs: Record<string, HTMLElement> = {}
   for (const name of 'abcdefg') {
     const seg = document.createElement('span')
     seg.className = 'seg seg-' + name
@@ -142,18 +187,13 @@ function createSevenDigit() {
     set(digit) {
       const active = SEGMENT_MAP[digit] || ''
       for (const name of 'abcdefg') {
-        segs[name].classList.toggle('on', active.includes(name))
+        segs[name]?.classList.toggle('on', active.includes(name))
       }
     }
   }
 }
 
-/**
- * @param {HTMLElement} box
- * @param {Record<string, any>} conf
- * @returns {() => void}
- */
-function renderSegmented(box, conf) {
+function renderSegmented(box: HTMLElement, conf: ClockConfig): () => void {
   const hour12 = conf.format === '12h'
   const wrap = document.createElement('div')
   wrap.className = 'clock-seven'
@@ -161,7 +201,10 @@ function renderSegmented(box, conf) {
   line.className = 'clock-seven-line'
 
   const digits = [createSevenDigit(), createSevenDigit(), createSevenDigit(), createSevenDigit()]
-  line.append(digits[0].el, digits[1].el, span(':', 'clock-seven-colon'), digits[2].el, digits[3].el)
+  const [d0, d1, d2, d3] = digits
+  if (d0 && d1 && d2 && d3) {
+    line.append(d0.el, d1.el, span(':', 'clock-seven-colon'), d2.el, d3.el)
+  }
 
   const seconds = span('', 'clock-seven-seconds')
   const ampm = span('', 'clock-ampm')
@@ -178,23 +221,16 @@ function renderSegmented(box, conf) {
   }
 }
 
-/**
- * @param {HTMLElement} box
- * @param {Record<string, any>} conf
- * @returns {() => void}
- */
-function renderFlip(box, conf) {
+function renderFlip(box: HTMLElement, conf: ClockConfig): () => void {
   const hour12 = conf.format === '12h'
   const wrap = document.createElement('div')
   wrap.className = 'clock-flip'
   const line = document.createElement('div')
   line.className = 'clock-flip-line'
 
-  /** @type {HTMLElement[]} */
-  const cards = []
-  /** @type {HTMLElement[]} */
-  const values = []
-  const makeCard = () => {
+  const cards: HTMLElement[] = []
+  const values: HTMLElement[] = []
+  const makeCard = (): HTMLElement => {
     const card = document.createElement('div')
     card.className = 'flip-card'
     const value = span('0', 'flip-value')
@@ -211,11 +247,12 @@ function renderFlip(box, conf) {
   if (hour12) wrap.append(ampm)
   box.append(wrap)
 
-  const flip = (index, next) => {
+  const flip = (index: number, next: string): void => {
     const value = values[index]
     if (!value || value.textContent === next) return
     value.textContent = next
     const card = cards[index]
+    if (!card) return
     card.classList.remove('flipping')
     void card.offsetWidth
     card.classList.add('flipping')
@@ -229,12 +266,7 @@ function renderFlip(box, conf) {
   }
 }
 
-/**
- * @param {HTMLElement} box
- * @param {Record<string, any>} conf
- * @returns {() => void}
- */
-function renderAnalog(box, conf) {
+function renderAnalog(box: HTMLElement, conf: ClockConfig): () => void {
   const face = document.createElement('div')
   face.className = 'clock-analog'
 
@@ -281,12 +313,7 @@ function renderAnalog(box, conf) {
   }
 }
 
-/**
- * @param {HTMLElement} box
- * @param {Record<string, any>} conf
- * @returns {() => void}
- */
-function renderRing(box, conf) {
+function renderRing(box: HTMLElement, conf: ClockConfig): () => void {
   const hour12 = conf.format === '12h'
   const ring = document.createElement('div')
   ring.className = 'clock-ring'
@@ -313,35 +340,27 @@ function renderRing(box, conf) {
  * Renders a static, non-ticking clock sample into a preview box (used by the
  * setup wizard's preset grid). The element should carry the `clock-style-*`
  * class for the preset.
- *
- * @param {HTMLElement} box
- * @param {string} preset
  */
-export function renderClockPreview(box, preset) {
-  const conf = {
-    clockStyle: preset,
+export function renderClockPreview(box: HTMLElement, preset: string): void {
+  const style: ClockStyle = isClockStyle(preset) ? preset : 'classic'
+  const conf: ClockConfig = {
+    clockStyle: style,
     format: '12h',
     fontSize: 20,
     color: ''
   }
-  box.classList.add('clock-style-' + preset)
-  let update
-  if (ANALOG_STYLES.has(preset)) update = renderAnalog(box, conf)
-  else if (preset === 'ring') update = renderRing(box, conf)
+  box.classList.add('clock-style-' + style)
+  let update: () => void
+  if (ANALOG_STYLES.has(style)) update = renderAnalog(box, conf)
+  else if (style === 'ring') update = renderRing(box, conf)
   else update = renderDigital(box, conf)
   update()
 }
 
-/** @type {import('../core/types.js').WidgetDefinition} */
-export const clockWidget = {
+export const clockWidget: RegisteredWidget = {
   id: 'clock',
   name: 'Clock',
-  defaults: {
-    clockStyle: 'classic',
-    format: '12h',
-    fontSize: 48,
-    color: 'hsl(0 0% 85%)'
-  },
+  defaults: CLOCK_DEFAULTS,
   settingsSchema: [
     {
       key: 'clockStyle',
@@ -354,9 +373,9 @@ export const clockWidget = {
     { key: 'fontSize', label: 'Font Size', type: 'range', min: 12, max: 200, step: 2 },
     { key: 'color',    label: 'Color',    type: 'color' }
   ],
-  render(box, config) {
-    const conf = { ...this.defaults, ...config }
-    const preset = conf.clockStyle || 'classic'
+  render(box, rawConfig) {
+    const config = readClockConfig(rawConfig)
+    const preset = config.clockStyle
 
     for (const cls of Array.from(box.classList)) {
       if (cls.startsWith('clock-style-')) box.classList.remove(cls)
@@ -364,20 +383,20 @@ export const clockWidget = {
     box.classList.add('clock-style-' + preset)
 
     // Scale with the global / per-widget font scale custom property.
-    box.style.fontSize = `calc(${conf.fontSize}px * var(--widget-font-scale, 1))`
+    box.style.fontSize = `calc(${config.fontSize}px * var(--widget-font-scale, 1))`
     box.style.setProperty(
       '--clock-size',
-      `calc(${Math.round(conf.fontSize * 2.2)}px * var(--widget-font-scale, 1))`
+      `calc(${Math.round(config.fontSize * 2.2)}px * var(--widget-font-scale, 1))`
     )
-    if (config?.color) box.style.color = config.color
+    if (rawConfig.color) box.style.color = config.color
     else box.style.removeProperty('color')
 
     box.replaceChildren()
 
-    let update
-    if (ANALOG_STYLES.has(preset)) update = renderAnalog(box, conf)
-    else if (preset === 'ring') update = renderRing(box, conf)
-    else update = renderDigital(box, conf)
+    let update: () => void
+    if (ANALOG_STYLES.has(preset)) update = renderAnalog(box, config)
+    else if (preset === 'ring') update = renderRing(box, config)
+    else update = renderDigital(box, config)
 
     update()
     const prev = timers.get(box)

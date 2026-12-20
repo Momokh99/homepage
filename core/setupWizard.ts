@@ -1,21 +1,37 @@
-import { applyBackground } from './theme.js'
-import { renderSchemaForm } from './schemaForm.js'
-import { saveSettings } from './storage.js'
-import { getWidget } from './registry.js'
-import { BOOKMARK_STYLES, BOOKMARK_SUGGESTIONS, renderBookmarksPreview } from '../widgets/bookmarks.js'
-import { SEARCH_STYLES, renderSearchPreview } from '../widgets/search.js'
-import { CLOCK_STYLES, renderClockPreview } from '../widgets/clock.js'
-import { applyWidgetStyle } from './widgetStyle.js'
-import { setWidgetGap } from './layout.js'
-import { renderStylePresets } from './stylePresets.js'
-import { renderBackgroundControls } from './backgroundControls.js'
-import { createPreviewResources } from './previewUrls.js'
+import { applyBackground } from './theme'
+import { renderSchemaForm } from './schemaForm'
+import { saveSettings } from './storage'
+import { getWidget } from './registry'
+import { isRecord } from './config'
+import { BOOKMARK_STYLES, BOOKMARK_SUGGESTIONS, BOOKMARK_DEFAULT_BOOKMARKS, renderBookmarksPreview } from '../widgets/bookmarks'
+import type { Bookmark } from '../widgets/bookmarks'
+import { SEARCH_STYLES, SEARCH_DEFAULT_DESTINATIONS, renderSearchPreview } from '../widgets/search'
+import type { SearchDestination } from '../widgets/search'
+import { CLOCK_STYLES, renderClockPreview } from '../widgets/clock'
+import { applyWidgetStyle } from './widgetStyle'
+import { setWidgetGap } from './layout'
+import { renderStylePresets } from './stylePresets'
+import { renderBackgroundControls } from './backgroundControls'
+import { createPreviewResources } from './previewUrls'
+import type { BackgroundConfig, Settings, WidgetStyle } from './types'
+
+type WidgetSectionType = 'clock' | 'search' | 'bookmarks'
+type WidgetStyleKey = 'clockStyle' | 'searchStyle' | 'bookmarksStyle'
+
+type WidgetStyleSection = {
+  type: WidgetSectionType
+  title: string
+  key: WidgetStyleKey
+  presets: readonly { id: string; label: string }[]
+  innerClass?: string
+  renderPreview: (box: HTMLElement, preset: string) => void
+}
 
 /**
  * Widget type -> style field/preset descriptors used by the wizard's Style
  * step and finish persistence.
  */
-const WIDGET_STYLE_SECTIONS = [
+const WIDGET_STYLE_SECTIONS: readonly WidgetStyleSection[] = [
   {
     type: 'clock',
     title: 'Clock style',
@@ -42,11 +58,8 @@ const WIDGET_STYLE_SECTIONS = [
 
 /**
  * Normalizes a URL for comparing a typed bookmark against a suggestion.
- *
- * @param {unknown} raw
- * @returns {string}
  */
-function comparableUrl(raw) {
+function comparableUrl(raw: unknown): string {
   if (typeof raw !== 'string' || !raw.trim()) return ''
   const trimmed = raw.trim()
   const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(trimmed) ? trimmed : 'https://' + trimmed
@@ -59,17 +72,44 @@ function comparableUrl(raw) {
   }
 }
 
-/**
- * @param {import('./types.js').Settings} settings
- */
-export function mountSetupWizard(settings) {
-  /** @type {import('./types.js').WidgetStyle} */
-  let draftWidgetStyle = { ...(settings.widgetStyle || {}) }
-  /** @type {Record<string, string>} */
-  const draftStyles = {}
+function parseBookmarkList(raw: unknown): Bookmark[] {
+  if (!Array.isArray(raw)) return []
+  const bookmarks: Bookmark[] = []
+  for (const item of raw) {
+    if (!isRecord(item)) continue
+    bookmarks.push({
+      name: typeof item.name === 'string' ? item.name : '',
+      url: typeof item.url === 'string' ? item.url : ''
+    })
+  }
+  return bookmarks
+}
+
+function parseDestinations(raw: unknown): SearchDestination[] {
+  if (!Array.isArray(raw)) return []
+  const destinations: SearchDestination[] = []
+  for (const item of raw) {
+    if (!isRecord(item)) continue
+    destinations.push({
+      name: typeof item.name === 'string' ? item.name : '',
+      url: typeof item.url === 'string' ? item.url : '',
+      enabled: item.enabled === true
+    })
+  }
+  return destinations
+}
+
+export function mountSetupWizard(settings: Settings): void {
+  let draftWidgetStyle: WidgetStyle = { ...(settings.widgetStyle || {}) }
+  const draftStyles: Record<WidgetSectionType, string> = {
+    clock: 'classic',
+    search: 'classic',
+    bookmarks: 'classic'
+  }
   for (const section of WIDGET_STYLE_SECTIONS) {
     const inst = (settings.widgets || []).find(w => w.type === section.type)
-    draftStyles[section.type] = inst?.config?.[section.key] || 'classic'
+    const value = inst?.config?.[section.key]
+    draftStyles[section.type] = typeof value === 'string' ? value : 'classic'
   }
   let draftGap = typeof settings.widgetGap === 'number' ? settings.widgetGap : 32
 
@@ -78,10 +118,8 @@ export function mountSetupWizard(settings) {
   /**
    * Applies global widget style and re-renders preset-styled widgets using
    * either the wizard drafts or the saved settings.
-   *
-   * @param {boolean} useDrafts
    */
-  function applyWidgetStyles(useDrafts) {
+  function applyWidgetStyles(useDrafts: boolean): void {
     for (const inst of settings.widgets || []) {
       const box = document.querySelector(
         '.widget[data-instance-id="' + CSS.escape(inst.instanceId) + '"]'
@@ -95,14 +133,16 @@ export function mountSetupWizard(settings) {
       const section = WIDGET_STYLE_SECTIONS.find(s => s.type === inst.type)
       const def = getWidget(inst.type)
       if (!section || !def) continue
-      const value = useDrafts ? draftStyles[section.type] : inst.config?.[section.key]
+      const rawValue = inst.config?.[section.key]
+      const value = useDrafts
+        ? draftStyles[section.type]
+        : typeof rawValue === 'string' ? rawValue : 'classic'
       box.replaceChildren()
       def.render(box, { ...(inst.config || {}), [section.key]: value })
     }
   }
 
-  /** @type {import('./types.js').BackgroundConfig} */
-  const draftBackground = {
+  const draftBackground: BackgroundConfig = {
     type: 'color',
     value: 'hsl(220 15% 15%)',
     blur: 0,
@@ -113,24 +153,18 @@ export function mountSetupWizard(settings) {
   const bookmarkInst = (settings.widgets || []).find(w => w.type === 'bookmarks')
   const searchInst = (settings.widgets || []).find(w => w.type === 'search')
 
-  /** @type {any[]} */
-  const draftBookmarks = (() => {
-    if (Array.isArray(bookmarkInst?.config?.bookmarks)) {
-      return [...bookmarkInst.config.bookmarks]
-    }
-    const def = getWidget('bookmarks')
-    const defaults = /** @type {any[]} */ (def?.defaults?.bookmarks) || []
-    return defaults.map(b => ({ ...b }))
+  const draftBookmarks: Bookmark[] = (() => {
+    const raw = bookmarkInst?.config?.bookmarks
+    if (Array.isArray(raw)) return parseBookmarkList(raw)
+    return BOOKMARK_DEFAULT_BOOKMARKS.map(b => ({ ...b }))
   })()
 
-  /** @type {any[]} */
-  const draftEngines = (() => {
-    if (searchInst?.config && Array.isArray(searchInst.config.destinations)) {
-      return searchInst.config.destinations.map(d => ({ ...d, enabled: !!d.enabled }))
+  const draftEngines: SearchDestination[] = (() => {
+    const raw = searchInst?.config?.destinations
+    if (Array.isArray(raw)) {
+      return parseDestinations(raw).map(d => ({ ...d, enabled: !!d.enabled }))
     }
-    const def = getWidget('search')
-    const destinations = /** @type {any[]} */ (def?.defaults?.destinations) || []
-    return destinations.map(d => ({ ...d, enabled: !!d.enabled }))
+    return SEARCH_DEFAULT_DESTINATIONS.map(d => ({ ...d }))
   })()
 
   const overlay = document.createElement('div')
@@ -168,8 +202,7 @@ export function mountSetupWizard(settings) {
   overlay.append(modal)
   document.body.append(overlay)
 
-  /** @type {{title: string, render: (body: HTMLElement) => void}[]} */
-  const steps = [
+  const steps: { title: string; render: (body: HTMLElement) => void }[] = [
     {
       title: 'Welcome',
       render(b) {
@@ -195,10 +228,7 @@ export function mountSetupWizard(settings) {
         p.textContent = 'Choose designs for your clock, search, and bookmarks, plus a typography style. You can fine-tune everything later in Settings → Appearance and Widgets.'
         b.append(p)
 
-        /**
-         * @param {typeof WIDGET_STYLE_SECTIONS[number]} section
-         */
-        const renderPresetTiles = (section) => {
+        const renderPresetTiles = (section: WidgetStyleSection): void => {
           const titleEl = document.createElement('div')
           titleEl.className = 'setup-subhead'
           titleEl.textContent = section.title
@@ -235,7 +265,8 @@ export function mountSetupWizard(settings) {
           b.append(presetGrid)
         }
 
-        renderPresetTiles(WIDGET_STYLE_SECTIONS[0])
+        const clockSection = WIDGET_STYLE_SECTIONS[0]
+        if (clockSection) renderPresetTiles(clockSection)
 
         const gapTitle = document.createElement('div')
         gapTitle.className = 'setup-subhead'
@@ -280,17 +311,16 @@ export function mountSetupWizard(settings) {
         suggestionsTitle.textContent = 'Suggestions'
         b.append(suggestionsTitle)
 
-        /** @type {{ url: string, cb: HTMLInputElement }[]} */
-        const checks = []
+        const checks: { url: string; cb: HTMLInputElement }[] = []
 
-        const has = (url) => {
+        const has = (url: unknown): boolean => {
           const key = comparableUrl(url)
           return !!key && draftBookmarks.some(bm => comparableUrl(bm.url) === key)
         }
-        const add = (s) => {
+        const add = (s: { name: string; url: string }): void => {
           if (!has(s.url)) draftBookmarks.push({ name: s.name, url: s.url })
         }
-        const remove = (url) => {
+        const remove = (url: unknown): void => {
           const key = comparableUrl(url)
           const idx = draftBookmarks.findIndex(bm => comparableUrl(bm.url) === key)
           if (idx !== -1) draftBookmarks.splice(idx, 1)
@@ -298,11 +328,11 @@ export function mountSetupWizard(settings) {
 
         const listMount = document.createElement('div')
 
-        const syncChecks = () => {
+        const syncChecks = (): void => {
           for (const { url, cb } of checks) cb.checked = has(url)
         }
 
-        const renderList = () => {
+        const renderList = (): void => {
           listMount.innerHTML = ''
           listMount.append(renderSchemaForm([
             {
@@ -312,9 +342,9 @@ export function mountSetupWizard(settings) {
                 { key: 'url', label: 'URL', type: 'text' }
               ]
             }
-          ], { bookmarks: draftBookmarks }, (key, val) => {
+          ], { bookmarks: draftBookmarks }, (_key, val) => {
             draftBookmarks.length = 0
-            draftBookmarks.push(...val)
+            draftBookmarks.push(...parseBookmarkList(val))
             syncChecks()
           }))
         }
@@ -375,11 +405,13 @@ export function mountSetupWizard(settings) {
 
   let current = 0
 
-  function renderStep() {
+  function renderStep(): void {
+    const step = steps[current]
+    if (!step) return
     previews.begin()
-    title.textContent = steps[current].title
+    title.textContent = step.title
     body.innerHTML = ''
-    steps[current].render(body)
+    step.render(body)
     backBtn.style.display = current === 0 ? 'none' : ''
     nextBtn.textContent = current === steps.length - 1 ? 'Finish' : 'Next'
     dots.innerHTML = ''
@@ -390,14 +422,14 @@ export function mountSetupWizard(settings) {
     }
   }
 
-  async function finish() {
+  async function finish(): Promise<void> {
     settings.background = draftBackground
     settings.widgetStyle = { ...draftWidgetStyle }
     settings.widgetGap = draftGap
     for (const section of WIDGET_STYLE_SECTIONS) {
       const inst = (settings.widgets || []).find(w => w.type === section.type)
       if (!inst) continue
-      inst.config = inst.config || {}
+      inst.config ??= {}
       inst.config[section.key] = draftStyles[section.type]
       if (section.type === 'search') inst.config.destinations = draftEngines
       if (section.type === 'bookmarks') inst.config.bookmarks = draftBookmarks
@@ -408,7 +440,7 @@ export function mountSetupWizard(settings) {
     location.reload()
   }
 
-  async function skip() {
+  async function skip(): Promise<void> {
     settings.setupComplete = true
     previews.dispose()
     // Background may have been modified in the draft; restore the saved one.
@@ -433,7 +465,9 @@ export function mountSetupWizard(settings) {
       renderStep()
     }
   })
-  skipBtn.addEventListener('click', skip)
+  skipBtn.addEventListener('click', () => {
+    void skip()
+  })
 
   renderStep()
 }
