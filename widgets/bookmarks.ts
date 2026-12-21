@@ -49,6 +49,8 @@ function createIcon(bm: { name?: string }, url: string | null): HTMLElement {
   img.src = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(new URL(url).hostname)}&sz=32`
   img.alt = bm.name || ''
   img.loading = 'lazy'
+  img.decoding = 'async'
+  img.referrerPolicy = 'no-referrer'
   img.addEventListener('error', () => {
     img.replaceWith(letter)
   })

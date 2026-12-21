@@ -1,4 +1,4 @@
-import { applyBackground } from './theme'
+import { applyBackground, syncBackgroundPlayback } from './theme'
 import { renderSchemaForm } from './schemaForm'
 import { saveSettings } from './storage'
 import { getWidget } from './registry'
@@ -201,6 +201,7 @@ export function mountSetupWizard(settings: Settings): void {
   modal.append(title, body, dots, footer)
   overlay.append(modal)
   document.body.append(overlay)
+  syncBackgroundPlayback()
 
   const steps: { title: string; render: (body: HTMLElement) => void }[] = [
     {

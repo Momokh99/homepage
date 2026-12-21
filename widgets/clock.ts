@@ -34,7 +34,30 @@ const CLOCK_STYLE_IDS: readonly ClockStyle[] = [
   'neon-analog'
 ]
 
-const timers = new WeakMap<HTMLElement, ReturnType<typeof setInterval>>()
+type ClockTimer = { id: ReturnType<typeof setInterval> | null; update: () => void }
+
+const timers = new WeakMap<HTMLElement, ClockTimer>()
+let clockVisibilityBound = false
+
+function ensureClockVisibilityHook(): void {
+  if (clockVisibilityBound) return
+  clockVisibilityBound = true
+  document.addEventListener('visibilitychange', () => {
+    for (const box of Array.from(document.querySelectorAll<HTMLElement>('.widget[data-type="clock"]'))) {
+      const timer = timers.get(box)
+      if (!timer) continue
+      if (document.hidden) {
+        if (timer.id != null) {
+          clearInterval(timer.id)
+          timer.id = null
+        }
+      } else {
+        timer.update()
+        if (timer.id == null) timer.id = setInterval(timer.update, 1000)
+      }
+    }
+  })
+}
 
 export const CLOCK_STYLES: readonly { id: ClockStyle; label: string }[] = [
   { id: 'classic', label: 'Classic' },
@@ -399,8 +422,10 @@ export const clockWidget: RegisteredWidget = {
     else update = renderDigital(box, config)
 
     update()
+    ensureClockVisibilityHook()
     const prev = timers.get(box)
-    if (prev != null) clearInterval(prev)
-    timers.set(box, setInterval(update, 1000))
+    if (prev?.id != null) clearInterval(prev.id)
+    const id = document.hidden ? null : setInterval(update, 1000)
+    timers.set(box, { id, update })
   }
 }

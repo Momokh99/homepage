@@ -7,6 +7,7 @@ import {
   deleteVideoBlob
 } from './imageStore'
 import { MAX_VIDEO_BYTES, validateVideoFile } from './mediaLimits'
+import { applyBackgroundColor, applyBackgroundStyle, noteImageSourceChanged, noteVideoSourceChanged } from './theme'
 import type { PreviewResources } from './previewUrls'
 import type { BackgroundAnimation, BackgroundConfig, Field } from './types'
 
@@ -105,7 +106,7 @@ export function renderBackgroundControls(
     const colorSchema: Field[] = [{ key: 'value', label: 'Color', type: 'color' }]
     container.append(renderSchemaForm(colorSchema, background, (_key, val) => {
       background.value = typeof val === 'string' ? val : ''
-      apply()
+      applyBackgroundColor(background)
     }))
   }
 
@@ -119,15 +120,16 @@ export function renderBackgroundControls(
     )
   }
 
+  const blurMax = (background.type || 'color') === 'video' ? 12 : 20
   const slidersSchema: Field[] = [
-    { key: 'blur', label: 'Blur', type: 'range', min: 0, max: 20, step: 1 },
+    { key: 'blur', label: 'Blur', type: 'range', min: 0, max: blurMax, step: 1 },
     { key: 'dim', label: 'Dim', type: 'range', min: 0, max: 80, step: 5 }
   ]
   container.append(renderSchemaForm(slidersSchema, background, (key, val) => {
     if (typeof val !== 'number' || !Number.isFinite(val)) return
     if (key === 'blur') background.blur = val
     else if (key === 'dim') background.dim = val
-    apply()
+    applyBackgroundStyle(background)
   }))
 }
 
@@ -154,6 +156,7 @@ function renderImageUpload(
     const file = fileInput.files?.[0]
     if (!file) return
     await saveImageBlob(file)
+    noteImageSourceChanged()
     background.type = 'image'
     await apply()
     rerender()
@@ -229,6 +232,7 @@ function renderVideoUpload(
       alert('Could not save video: ' + (err instanceof Error ? err.message : 'storage error'))
       return
     }
+    noteVideoSourceChanged()
     background.type = 'video'
     await apply()
     rerender()
@@ -246,6 +250,7 @@ function renderVideoUpload(
     removeBtn.textContent = 'Remove video'
     removeBtn.addEventListener('click', async () => {
       await deleteVideoBlob()
+      noteVideoSourceChanged()
       if (background.type === 'video') background.type = 'color'
       await apply()
       rerender()

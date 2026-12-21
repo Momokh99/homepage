@@ -1,5 +1,5 @@
 import { loadSettings, parseSettings, saveSettings } from './storage'
-import { applyBackground } from './theme'
+import { applyBackground, syncBackgroundPlayback } from './theme'
 import { applyGroupLayout, relayoutWidget, setWidgetGap } from './layout'
 import { getWidget } from './registry'
 import { applyWidgetCSS } from './customCSS'
@@ -232,6 +232,7 @@ let activeTab = 'Appearance'
 
 export function openPanel(): void {
   panel?.classList.add('open')
+  syncBackgroundPlayback()
 }
 
 export function closePanel(): void {
@@ -239,6 +240,7 @@ export function closePanel(): void {
   previews.dispose()
   draft = null
   panel?.classList.remove('open')
+  syncBackgroundPlayback()
 }
 
 export function mountSettings(): void {
