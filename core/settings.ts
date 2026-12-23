@@ -10,7 +10,7 @@ import { renderWidgetStyleForm } from './styleForm'
 import { renderStylePresets } from './stylePresets'
 import { renderBackgroundControls } from './backgroundControls'
 import { createPreviewResources } from './previewUrls'
-import type { GroupConfig, Settings, WidgetInstance } from './types'
+import type { GroupConfig, Settings, WidgetInstance, WidgetStyle } from './types'
 
 let panel: HTMLElement | null = null
 let content: HTMLElement | null = null
@@ -69,17 +69,20 @@ function renderAppearance(): void {
   styleSection.append(styleTitle)
 
   const presets = renderStylePresets(activeDraft.widgetStyle, (style) => {
-    activeDraft.widgetStyle = { ...style }
+    const color = activeDraft.widgetStyle?.color
+    const next: WidgetStyle = { ...style }
+    if (color !== undefined) next.color = color
+    activeDraft.widgetStyle = next
     applyAllWidgetStyles()
-    renderAppearance()
   })
   styleSection.append(presets)
 
   const styleForm = renderWidgetStyleForm(activeDraft.widgetStyle, (key, val) => {
     activeDraft.widgetStyle ??= {}
-    setWidgetStyleField(activeDraft.widgetStyle, key, val)
+    if (key === 'color' && val === undefined) delete activeDraft.widgetStyle.color
+    else setWidgetStyleField(activeDraft.widgetStyle, key, val)
     applyAllWidgetStyles()
-  })
+  }, undefined, { background: activeDraft.background })
   styleSection.append(styleForm)
   view.append(styleSection)
 }

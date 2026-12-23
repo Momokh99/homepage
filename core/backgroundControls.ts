@@ -8,6 +8,7 @@ import {
 } from './imageStore'
 import { MAX_VIDEO_BYTES, validateVideoFile } from './mediaLimits'
 import { applyBackgroundColor, applyBackgroundStyle, noteImageSourceChanged, noteVideoSourceChanged } from './theme'
+import { notifyBackgroundPaletteChanged } from './backgroundPalette'
 import type { PreviewResources } from './previewUrls'
 import type { BackgroundAnimation, BackgroundConfig, Field } from './types'
 
@@ -16,11 +17,22 @@ export const BACKGROUND_TYPES = ['color', 'image', 'video'] as const
 const VIDEO_HINT =
   'Muted loop, max 100 MB. Short seamless 720p clips look best. Playback pauses automatically with Reduce Motion.'
 
+const QUICK_BACKGROUND_COLORS: readonly { value: string; label: string }[] = [
+  { value: 'hsl(220 15% 15%)', label: 'Slate' },
+  { value: 'hsl(220 35% 14%)', label: 'Midnight' },
+  { value: 'hsl(260 30% 18%)', label: 'Plum' },
+  { value: 'hsl(200 30% 16%)', label: 'Ocean' },
+  { value: 'hsl(20 20% 18%)', label: 'Espresso' },
+  { value: 'hsl(150 20% 16%)', label: 'Forest' }
+]
+
 export interface BackgroundControlOptions {
   previews: PreviewResources
   apply: () => void | Promise<void>
   rerender: () => void
   allowRemoveVideo?: boolean
+  /** Quick-start layout for the setup wizard: compact type picker + colour swatches. */
+  quickPick?: boolean
 }
 
 function isBackgroundAnimation(value: string): value is BackgroundAnimation {
@@ -45,31 +57,38 @@ export function renderBackgroundControls(
   background: BackgroundConfig,
   options: BackgroundControlOptions
 ): void {
-  const { previews, apply, rerender, allowRemoveVideo = false } = options
+  const { previews, apply, rerender, allowRemoveVideo = false, quickPick = false } = options
   const previewGen = previews.generation()
 
-  const typeRow = document.createElement('div')
-  typeRow.className = 'appearance-bg-type'
-  const typeLabel = document.createElement('span')
-  typeLabel.className = 'schema-label'
-  typeLabel.textContent = 'Background Type'
-  const typeSelect = document.createElement('select')
-  for (const opt of BACKGROUND_TYPES) {
-    const option = document.createElement('option')
-    option.value = opt
-    option.textContent = opt.charAt(0).toUpperCase() + opt.slice(1)
-    if (opt === (background.type || 'color')) option.selected = true
-    typeSelect.append(option)
+  if (quickPick) {
+    container.append(renderQuickTypePicker(background, () => {
+      void apply()
+      rerender()
+    }))
+  } else {
+    const typeRow = document.createElement('div')
+    typeRow.className = 'appearance-bg-type'
+    const typeLabel = document.createElement('span')
+    typeLabel.className = 'schema-label'
+    typeLabel.textContent = 'Background Type'
+    const typeSelect = document.createElement('select')
+    for (const opt of BACKGROUND_TYPES) {
+      const option = document.createElement('option')
+      option.value = opt
+      option.textContent = opt.charAt(0).toUpperCase() + opt.slice(1)
+      if (opt === (background.type || 'color')) option.selected = true
+      typeSelect.append(option)
+    }
+    typeSelect.addEventListener('change', () => {
+      const value = typeSelect.value
+      const next = value === 'color' || value === 'image' || value === 'video' ? value : 'color'
+      background.type = next
+      apply()
+      rerender()
+    })
+    typeRow.append(typeLabel, typeSelect)
+    container.append(typeRow)
   }
-  typeSelect.addEventListener('change', () => {
-    const value = typeSelect.value
-    const next = value === 'color' || value === 'image' || value === 'video' ? value : 'color'
-    background.type = next
-    apply()
-    rerender()
-  })
-  typeRow.append(typeLabel, typeSelect)
-  container.append(typeRow)
 
   if (background.type !== 'video') {
     const animRow = document.createElement('div')
@@ -103,11 +122,16 @@ export function renderBackgroundControls(
   }
 
   if ((background.type || 'color') === 'color') {
-    const colorSchema: Field[] = [{ key: 'value', label: 'Color', type: 'color' }]
-    container.append(renderSchemaForm(colorSchema, background, (_key, val) => {
-      background.value = typeof val === 'string' ? val : ''
-      applyBackgroundColor(background)
-    }))
+    if (quickPick) {
+      container.append(renderQuickColorPicker(background))
+    } else {
+      const colorSchema: Field[] = [{ key: 'value', label: 'Color', type: 'color' }]
+      container.append(renderSchemaForm(colorSchema, background, (_key, val) => {
+        background.value = typeof val === 'string' ? val : ''
+        applyBackgroundColor(background)
+        notifyBackgroundPaletteChanged()
+      }))
+    }
   }
 
   if (background.type === 'image') {
@@ -131,6 +155,87 @@ export function renderBackgroundControls(
     else if (key === 'dim') background.dim = val
     applyBackgroundStyle(background)
   }))
+}
+
+function renderQuickTypePicker(
+  background: BackgroundConfig,
+  onSelect: () => void
+): HTMLElement {
+  const wrap = document.createElement('div')
+  wrap.className = 'appearance-bg-types'
+  const label = document.createElement('span')
+  label.className = 'schema-label'
+  label.textContent = 'Background type'
+  wrap.append(label)
+
+  const row = document.createElement('div')
+  row.className = 'appearance-bg-type-buttons'
+  const buttons: HTMLButtonElement[] = []
+  for (const opt of BACKGROUND_TYPES) {
+    const active = opt === (background.type || 'color')
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'appearance-bg-type-btn' + (active ? ' active' : '')
+    btn.textContent = opt.charAt(0).toUpperCase() + opt.slice(1)
+    btn.setAttribute('aria-pressed', String(active))
+    btn.addEventListener('click', () => {
+      if (background.type === opt) return
+      background.type = opt
+      for (const b of buttons) {
+        const isActive = b === btn
+        b.classList.toggle('active', isActive)
+        b.setAttribute('aria-pressed', String(isActive))
+      }
+      onSelect()
+    })
+    buttons.push(btn)
+    row.append(btn)
+  }
+  wrap.append(row)
+  return wrap
+}
+
+function renderQuickColorPicker(background: BackgroundConfig): HTMLElement {
+  const wrap = document.createElement('div')
+  wrap.className = 'appearance-quick-color'
+
+  const label = document.createElement('span')
+  label.className = 'schema-label'
+  label.textContent = 'Background color'
+  wrap.append(label)
+
+  const swatches = document.createElement('div')
+  swatches.className = 'appearance-swatches'
+  const buttons: HTMLButtonElement[] = []
+  for (const color of QUICK_BACKGROUND_COLORS) {
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'appearance-swatch'
+    btn.style.background = color.value
+    btn.title = color.label
+    btn.setAttribute('aria-label', color.label)
+    btn.addEventListener('click', () => {
+      background.value = color.value
+      applyBackgroundColor(background)
+      notifyBackgroundPaletteChanged()
+      for (const b of buttons) b.classList.toggle('active', b === btn)
+    })
+    buttons.push(btn)
+    swatches.append(btn)
+  }
+  const activeIndex = QUICK_BACKGROUND_COLORS.findIndex(c => c.value === background.value)
+  if (activeIndex >= 0) buttons[activeIndex]?.classList.add('active')
+  wrap.append(swatches)
+
+  const colorSchema: Field[] = [{ key: 'value', label: 'Custom color', type: 'color' }]
+  wrap.append(renderSchemaForm(colorSchema, background, (_key, val) => {
+    background.value = typeof val === 'string' ? val : ''
+    applyBackgroundColor(background)
+    notifyBackgroundPaletteChanged()
+    for (const b of buttons) b.classList.remove('active')
+  }))
+
+  return wrap
 }
 
 function renderImageUpload(

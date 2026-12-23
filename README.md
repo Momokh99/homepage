@@ -18,13 +18,16 @@ Firefox. Around 95 kB built (≈24 kB compressed), no runtime dependencies.
 - **Widget styling** — global typography presets and font scale in Appearance,
   per-widget overrides, size, margin, custom CSS, an adjustable widget gap, and
   built-in Search/Bookmarks presets (4 search styles incl. inline engines, 5
-  bookmark styles)
+  bookmark styles); text colour swatches are sampled from the current
+  background image, video frame, or colour
 - **Appearance** — solid colour, uploaded image, or local video background
   (mp4/webm, muted loop, max 100 MB; pauses when the tab is hidden or Reduce
   Motion is on), with blur, dim, and animated backgrounds (stars, waves,
   shooting stars)
-- **Setup wizard** — first-run walkthrough for background, clock and widget
-  styles, bookmarks, and engines
+- **Setup wizard** — first-run walkthrough for a background (colour quick-picks
+  or image/video upload), global and per-widget colour/style/CSS pickers with a
+  live preview that can expand full screen over your chosen background,
+  bookmarks, and engines
 - **Live preview** — every settings change previews on the page and reverts on cancel
 - **Import / export** — settings as JSON
 - **Firefox and Chrome** — single build system, both targets

@@ -1,6 +1,12 @@
 import { renderSchemaForm } from './schemaForm'
+import { renderWidgetColorPicker } from './colorPicker'
 import { DEFAULT_WIDGET_STYLE } from './widgetStyle'
-import type { Field, WidgetStyle } from './types'
+import type { BackgroundConfig, Field, WidgetStyle } from './types'
+
+export interface WidgetStyleFormOptions {
+  /** Current background; drives the sampled colour swatches. */
+  background?: BackgroundConfig
+}
 
 /**
  * Renders the typography / scale controls shared by the Appearance tab
@@ -9,7 +15,8 @@ import type { Field, WidgetStyle } from './types'
 export function renderWidgetStyleForm(
   style: WidgetStyle | undefined,
   onChange: (key: string, value: unknown) => void,
-  baseStyle?: WidgetStyle
+  baseStyle?: WidgetStyle,
+  options?: WidgetStyleFormOptions
 ): HTMLDivElement {
   const values: WidgetStyle = { ...DEFAULT_WIDGET_STYLE, ...(baseStyle ?? {}), ...(style ?? {}) }
 
@@ -30,10 +37,18 @@ export function renderWidgetStyleForm(
     { key: 'customFontFamily', label: 'Custom Font', type: 'text' },
     { key: 'fontScale', label: 'Font Scale %', type: 'range', min: 50, max: 200, step: 5 },
     { key: 'fontWeight', label: 'Font Weight', type: 'select', options: ['300', '400', '500', '600', '700'] },
-    { key: 'color', label: 'Text Color', type: 'color' },
     { key: 'align', label: 'Alignment', type: 'select', options: ['left', 'center', 'right'] },
     { key: 'opacity', label: 'Opacity %', type: 'range', min: 0, max: 100, step: 5 }
   ]
 
-  return renderSchemaForm(schema, values, onChange)
+  const wrap = document.createElement('div')
+  wrap.className = 'widget-style-form'
+  wrap.append(renderSchemaForm(schema, values, onChange))
+  wrap.append(renderWidgetColorPicker(style?.color, {
+    label: 'Text Color',
+    background: options?.background,
+    fallback: baseStyle?.color ?? DEFAULT_WIDGET_STYLE.color ?? '#d9d9d9',
+    onChange: (color) => onChange('color', color)
+  }))
+  return wrap
 }

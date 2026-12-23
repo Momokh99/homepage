@@ -392,10 +392,11 @@ function createWidgetRow(
       if (inst) {
         inst.config ??= {}
         inst.config.style ??= {}
-        setWidgetStyleField(inst.config.style, key, val)
+        if (key === 'color' && val === undefined) delete inst.config.style.color
+        else setWidgetStyleField(inst.config.style, key, val)
         onChange(inst, 'style')
       }
-    }, draft.widgetStyle)
+    }, draft.widgetStyle, { background: draft.background })
     styleSection.append(styleForm)
 
     if (def.settingsSchema) {

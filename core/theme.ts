@@ -105,6 +105,11 @@ export function noteImageSourceChanged(): void {
   clearImageUrl()
 }
 
+/** Changes whenever an uploaded background image or video is replaced. */
+export function getBackgroundSourceVersion(): number {
+  return imageSourceVersion * 1000003 + videoSourceVersion
+}
+
 async function loadVideoBlobCached(): Promise<Blob | undefined> {
   if (currentVideoBlob && loadedVideoSourceVersion === videoSourceVersion) {
     return Promise.resolve(currentVideoBlob)

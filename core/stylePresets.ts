@@ -82,7 +82,12 @@ export function renderStylePresets(
     const btn = document.createElement('button')
     btn.className = 'style-preset-chip' + (preset.id === active ? ' active' : '')
     btn.textContent = preset.label
-    btn.addEventListener('click', () => onApply(preset.style))
+    btn.addEventListener('click', () => {
+      for (const chip of chips.querySelectorAll<HTMLButtonElement>('.style-preset-chip')) {
+        chip.classList.toggle('active', chip === btn)
+      }
+      onApply(preset.style)
+    })
     chips.append(btn)
   }
 
