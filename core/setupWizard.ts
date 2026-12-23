@@ -11,7 +11,8 @@ import { CLOCK_STYLES, renderClockPreview } from '../widgets/clock'
 import { applyWidgetStyle, DEFAULT_WIDGET_STYLE, setWidgetStyleField } from './widgetStyle'
 import { renderWidgetColorPicker } from './colorPicker'
 import { applyWidgetCSS } from './customCSS'
-import { setWidgetGap } from './layout'
+import { applyGroupLayout, relayoutWidget, setWidgetGap } from './layout'
+import { createLayoutToolbar, isLayoutDragging, startLayoutEdit, stopLayoutEdit } from './layoutEdit'
 import { renderStylePresets } from './stylePresets'
 import { renderBackgroundControls } from './backgroundControls'
 import { createPreviewResources } from './previewUrls'
@@ -118,6 +119,62 @@ export function mountSetupWizard(settings: Settings): void {
     draftStyles[section.type] = typeof value === 'string' ? value : 'classic'
   }
   let draftGap = typeof settings.widgetGap === 'number' ? settings.widgetGap : 32
+
+  // Layout-only clone of the saved settings. The layout editor mutates this
+  // draft; Finish copies the layout keys back, Skip discards them.
+  const LAYOUT_KEYS = ['positionX', 'positionY', 'width', 'height'] as const
+  const draftLayout: Settings = {
+    ...settings,
+    widgets: (settings.widgets || []).map(inst => ({
+      ...inst,
+      config: { ...(inst.config || {}) }
+    })),
+    groups: Object.fromEntries(
+      Object.entries(settings.groups || {}).map(([name, group]) => [name, { ...group }])
+    )
+  }
+
+  /** Applies layout fields from a settings-shaped source to the live DOM. */
+  function applyLayoutFrom(source: Settings): void {
+    for (const inst of source.widgets || []) {
+      const box = document.querySelector<HTMLElement>(
+        '.widget[data-instance-id="' + CSS.escape(inst.instanceId) + '"]'
+      )
+      if (box) relayoutWidget(box, inst.config)
+    }
+    for (const [name, group] of Object.entries(source.groups || {})) {
+      const box = document.querySelector<HTMLElement>(
+        '.widget-group[data-group="' + CSS.escape(name) + '"]'
+      )
+      if (box) applyGroupLayout(box, group)
+    }
+  }
+
+  function applyDraftLayout(): void {
+    applyLayoutFrom(draftLayout)
+  }
+
+  function commitDraftLayout(): void {
+    for (const draftInst of draftLayout.widgets || []) {
+      const inst = (settings.widgets || []).find(w => w.instanceId === draftInst.instanceId)
+      if (!inst) continue
+      inst.config ??= {}
+      for (const key of LAYOUT_KEYS) {
+        const value = draftInst.config?.[key]
+        if (typeof value === 'number' && Number.isFinite(value)) inst.config[key] = value
+        else delete inst.config[key]
+      }
+    }
+    for (const [name, draftGroup] of Object.entries(draftLayout.groups || {})) {
+      const group = settings.groups?.[name]
+      if (!group) continue
+      for (const key of ['positionX', 'positionY'] as const) {
+        const value = draftGroup[key]
+        if (typeof value === 'number' && Number.isFinite(value)) group[key] = value
+        else delete group[key]
+      }
+    }
+  }
 
   const draftCustomCSS: Record<string, string> = {}
   for (const inst of settings.widgets || []) {
@@ -300,7 +357,7 @@ export function mountSetupWizard(settings: Settings): void {
 
   let exitFullscreenPreview: (() => void) | null = null
 
-  /** Shows the real homepage full screen with the current draft background. */
+  /** Shows the real homepage full screen with the draft background and layout editor. */
   function enterFullscreenPreview(): void {
     exitFullscreenPreview?.()
     const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -310,13 +367,26 @@ export function mountSetupWizard(settings: Settings): void {
     exitBtn.className = 'setup-preview-exit'
     exitBtn.textContent = '← Back to wizard (Esc)'
 
+    const layoutHost = document.createElement('div')
+    layoutHost.className = 'setup-layout-toolbar'
+    const hint = document.createElement('div')
+    hint.className = 'setup-layout-hint'
+    hint.textContent = 'Drag handles to move · corner handles resize · Shift locks aspect · Alt bypasses snapping'
+    layoutHost.append(hint, createLayoutToolbar())
+
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') exit()
+      if (event.key !== 'Escape') return
+      // An active drag/resize consumes the first Escape in the layout editor.
+      if (isLayoutDragging()) return
+      event.preventDefault()
+      exit()
     }
     function exit(): void {
       exitBtn.remove()
+      layoutHost.remove()
       document.removeEventListener('keydown', onKeyDown)
       document.body.classList.remove('setup-fullscreen-preview')
+      stopLayoutEdit()
       document.body.append(overlay)
       exitFullscreenPreview = null
       syncBackgroundPlayback()
@@ -326,9 +396,11 @@ export function mountSetupWizard(settings: Settings): void {
 
     document.body.classList.add('setup-fullscreen-preview')
     overlay.remove()
-    document.body.append(exitBtn)
+    document.body.append(exitBtn, layoutHost)
     exitBtn.addEventListener('click', exit)
     document.addEventListener('keydown', onKeyDown)
+    applyDraftLayout()
+    startLayoutEdit({ getDraft: () => draftLayout, preview: applyDraftLayout })
     void applyBackground(draftBackground)
     syncBackgroundPlayback()
     exitBtn.focus({ preventScroll: true })
@@ -360,7 +432,7 @@ export function mountSetupWizard(settings: Settings): void {
       wide: true,
       render(b) {
         const p = document.createElement('p')
-        p.textContent = 'Open a widget to choose its style and custom CSS. See everything together in the preview — you can fine-tune later in Settings.'
+        p.textContent = 'Open a widget to choose its style and custom CSS. Drag and resize widgets in the full screen preview — you can fine-tune later in Settings.'
         b.append(p)
 
         const cardsGrid = document.createElement('div')
@@ -377,7 +449,7 @@ export function mountSetupWizard(settings: Settings): void {
         const fullscreenBtn = document.createElement('button')
         fullscreenBtn.type = 'button'
         fullscreenBtn.className = 'setup-fullscreen-btn'
-        fullscreenBtn.textContent = '⛶ Full screen preview'
+        fullscreenBtn.textContent = '⛶ Full screen & position widgets'
         fullscreenBtn.addEventListener('click', () => {
           if (exitFullscreenPreview) exitFullscreenPreview()
           else enterFullscreenPreview()
@@ -821,6 +893,7 @@ export function mountSetupWizard(settings: Settings): void {
       if (Object.keys(style).length) inst.config.style = { ...style }
       else delete inst.config.style
     }
+    commitDraftLayout()
     settings.setupComplete = true
     await saveSettings(settings)
     previews.dispose()
@@ -834,6 +907,7 @@ export function mountSetupWizard(settings: Settings): void {
     previews.dispose()
     // Background may have been modified in the draft; restore the saved one.
     settings.background = settings.background || draftBackground
+    applyLayoutFrom(settings)
     applyWidgetStyles(false)
     for (const inst of settings.widgets || []) {
       applyWidgetCSS(inst.instanceId, inst.config?.customCSS)

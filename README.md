@@ -13,8 +13,13 @@ Firefox. Around 95 kB built (≈24 kB compressed), no runtime dependencies.
   (Classic, Minimal, Bold, Neon, Seven-segment, Flip, Terminal, Braun, Ring,
   Neon analog), bookmarks (a dozen suggested shortcuts, pickable in the setup
   wizard)
-- **Widget management** — add, remove, and group widgets; position each with
-  X/Y percentage sliders
+- **Widget management** — add, remove, and group widgets; drag and resize
+  widgets directly on the page with snapping guides and a grid, numeric
+  X/Y/size fields, 3×3 alignment presets, keyboard nudging, multi-select
+  align/distribute, undo/redo, tidy/reset, and group drag/align/ungroup tools;
+  the same editor is available in the first-run Style step's fullscreen preview
+  (Finish saves the layout, Skip reverts it); positions stay clamped inside the
+  viewport on any window size
 - **Widget styling** — global typography presets and font scale in Appearance,
   per-widget overrides, size, margin, custom CSS, an adjustable widget gap, and
   built-in Search/Bookmarks presets (4 search styles incl. inline engines, 5

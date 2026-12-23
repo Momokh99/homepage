@@ -1,7 +1,7 @@
 import { loadSettings, saveSettings } from '~~/core/storage'
 import { getWidget } from '~~/core/registry'
 import { applyBackground } from '~~/core/theme'
-import { applyGroupLayout, applyWidgetLayout, setWidgetGap } from '~~/core/layout'
+import { applyGroupLayout, applyWidgetLayout, defaultWidgetPosition, setWidgetGap } from '~~/core/layout'
 import { mountSettings, openPanelWithDraft as openPanel } from '~~/core/settings'
 import { mountSetupWizard } from '~~/core/setupWizard'
 import { applyWidgetCSS } from '~~/core/customCSS'
@@ -12,9 +12,9 @@ import type { Settings, WidgetInstance } from '~~/core/types'
 function seedSettings(settings: Settings): void {
   settings.background ??= { type: 'color', value: 'hsl(220 15% 15%)' }
   settings.widgets ??= [
-    { instanceId: 'clock-1', type: 'clock', config: {} },
-    { instanceId: 'search-1', type: 'search', config: {} },
-    { instanceId: 'bookmarks-1', type: 'bookmarks', config: {} }
+    { instanceId: 'clock-1', type: 'clock', config: { ...defaultWidgetPosition('clock') } },
+    { instanceId: 'search-1', type: 'search', config: { ...defaultWidgetPosition('search') } },
+    { instanceId: 'bookmarks-1', type: 'bookmarks', config: { ...defaultWidgetPosition('bookmarks') } }
   ]
   settings.groups ??= {}
   settings.initialized = true

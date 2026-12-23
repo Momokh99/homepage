@@ -5,6 +5,7 @@ import { getWidget } from './registry'
 import { applyWidgetCSS } from './customCSS'
 import { renderSchemaForm } from './schemaForm'
 import { mountWidgetManager } from './widgetManager'
+import { refreshLayoutEdit, startLayoutEdit, stopLayoutEdit } from './layoutEdit'
 import { applyWidgetStyle, setWidgetStyleField } from './widgetStyle'
 import { renderWidgetStyleForm } from './styleForm'
 import { renderStylePresets } from './stylePresets'
@@ -28,6 +29,7 @@ function renderAppearance(): void {
   const view = ensureContent()
   const activeDraft = draft
   if (!activeDraft) return
+  stopLayoutEdit()
 
   previews.begin()
   view.innerHTML = ''
@@ -101,17 +103,34 @@ const LAYOUT_KEYS = new Set(['group', 'positionX', 'positionY', 'width', 'height
 /**
  * Applies a draft layout change to the live page without persisting.
  */
+function previewLayoutAll(): void {
+  if (!draft) return
+  for (const instance of draft.widgets || []) {
+    const box = document.querySelector<HTMLElement>(
+      '.widget[data-instance-id="' + CSS.escape(instance.instanceId) + '"]'
+    )
+    if (box) relayoutWidget(box, instance.config)
+  }
+  for (const [name, g] of Object.entries(draft.groups || {})) {
+    const gc = document.querySelector<HTMLElement>(
+      '.widget-group[data-group="' + CSS.escape(name) + '"]'
+    )
+    if (gc) applyGroupLayout(gc, g)
+  }
+}
+
 function previewDraft(
   instance?: WidgetInstance,
   groupName?: string,
   changedKey?: string
 ): void {
-  if (groupName != null) {
+  if (!instance && groupName != null) {
     const groupConfig: GroupConfig | undefined = draft?.groups?.[groupName]
     const gc = document.querySelector<HTMLElement>(
       '.widget-group[data-group="' + CSS.escape(groupName) + '"]'
     )
     if (gc) applyGroupLayout(gc, groupConfig)
+    refreshLayoutEdit()
     return
   }
   if (!instance) return
@@ -121,10 +140,12 @@ function previewDraft(
   if (!box) return
   if (changedKey === 'customCSS') {
     applyWidgetCSS(instance.instanceId, instance.config?.customCSS)
+    refreshLayoutEdit()
     return
   }
   if (changedKey === 'style') {
     applyWidgetStyle(box, draft?.widgetStyle, instance.config?.style)
+    refreshLayoutEdit()
     return
   }
   if (changedKey === 'group') {
@@ -140,10 +161,12 @@ function previewDraft(
       box.classList.toggle('widget-grouped', !!gc)
     }
     relayoutWidget(box, instance.config)
+    refreshLayoutEdit()
     return
   }
   if (changedKey == null || LAYOUT_KEYS.has(changedKey)) {
     relayoutWidget(box, instance.config)
+    refreshLayoutEdit()
     return
   }
   const def = getWidget(instance.type)
@@ -152,6 +175,7 @@ function previewDraft(
   box.replaceChildren()
   def.render(box, instance.config ?? {})
   relayoutWidget(box, instance.config)
+  refreshLayoutEdit()
 }
 
 function revertDraft(): void {
@@ -184,7 +208,12 @@ function renderWidgets(): void {
   const view = ensureContent()
   if (!draft) return
   view.innerHTML = ''
+  startLayoutEdit({
+    getDraft: () => draft,
+    preview: previewLayoutAll
+  })
   mountWidgetManager(view, draft, previewDraft)
+  refreshLayoutEdit()
 }
 
 const tabRenderers: Record<string, () => void> = {
@@ -239,6 +268,7 @@ export function openPanel(): void {
 }
 
 export function closePanel(): void {
+  stopLayoutEdit()
   revertDraft()
   previews.dispose()
   draft = null
@@ -301,6 +331,7 @@ export function mountSettings(): void {
   saveBtn.className = 'settings-save'
   saveBtn.textContent = 'Save'
   saveBtn.addEventListener('click', async () => {
+    stopLayoutEdit()
     if (draft) {
       await saveSettings(draft)
     }

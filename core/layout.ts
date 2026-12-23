@@ -1,8 +1,26 @@
 import type { GroupConfig, WidgetConfig } from './types'
 
-const MIN_PERCENT = 4
-const MAX_PERCENT = 96
+const MIN_PERCENT = 0
+const MAX_PERCENT = 100
 const DEFAULT_GAP = 32
+const VIEW_PADDING = 8
+
+export const LAYOUT_PASS_EVENT = 'homepage:layoutpass'
+
+/** Fixed default positions for the built-in widgets (percent of viewport). */
+const DEFAULT_WIDGET_POSITIONS: Record<string, { positionX: number; positionY: number }> = {
+  clock: { positionX: 50, positionY: 18 },
+  search: { positionX: 50, positionY: 38 },
+  bookmarks: { positionX: 50, positionY: 70 }
+}
+
+/** Returns fixed default coordinates for a widget type, or null if none. */
+export function defaultWidgetPosition(
+  type: string
+): { positionX: number; positionY: number } | null {
+  const pos = DEFAULT_WIDGET_POSITIONS[type]
+  return pos ? { ...pos } : null
+}
 
 /** Coerces a value to a finite number, falling back when it is not numeric. */
 function num(value: unknown, fallback: number): number {
@@ -14,7 +32,35 @@ function percent(value: unknown, fallback: number): number {
   return Math.min(MAX_PERCENT, Math.max(MIN_PERCENT, num(value, fallback)))
 }
 
+/** Keeps a centred box of the given size fully inside the viewport. */
+function clampCenter(center: number, size: number, half: number): number {
+  if (size <= 0 || half <= 0) return center
+  if (half * 2 + VIEW_PADDING * 2 >= size) return size / 2
+  return Math.min(size - half - VIEW_PADDING, Math.max(half + VIEW_PADDING, center))
+}
+
+function setVar(el: HTMLElement, name: string, value: string): void {
+  if (el.style.getPropertyValue(name) === value) return
+  el.style.setProperty(name, value)
+}
+
+function setEffectivePosition(
+  el: HTMLElement,
+  storedX: number,
+  storedY: number,
+  width: number,
+  height: number
+): void {
+  const halfW = el.offsetWidth / 2
+  const halfH = el.offsetHeight / 2
+  const cx = clampCenter((storedX / 100) * width, width, halfW)
+  const cy = clampCenter((storedY / 100) * height, height, halfH)
+  setVar(el, '--widget-x', (cx / width) * 100 + '%')
+  setVar(el, '--widget-y', (cy / height) * 100 + '%')
+}
+
 const boxConfigs = new WeakMap<HTMLElement, WidgetConfig>()
+const groupConfigs = new WeakMap<HTMLElement, GroupConfig>()
 let widgetGap = DEFAULT_GAP
 let resizeObserver: ResizeObserver | null = null
 let rafId = 0
@@ -22,11 +68,11 @@ let windowHooked = false
 
 function ensureObserver(): void {
   if (!resizeObserver && typeof ResizeObserver === 'function') {
-    resizeObserver = new ResizeObserver(() => scheduleAutoLayout())
+    resizeObserver = new ResizeObserver(() => scheduleLayoutPass())
   }
   if (!windowHooked) {
     windowHooked = true
-    window.addEventListener('resize', () => scheduleAutoLayout())
+    window.addEventListener('resize', () => scheduleLayoutPass())
   }
 }
 
@@ -37,38 +83,80 @@ function isAutoY(box: HTMLElement): boolean {
   return cfg.positionY == null
 }
 
-function autoLayout(): void {
+function layoutPass(): void {
   rafId = 0
   const container = document.getElementById('widgets')
   if (!container) return
 
-  const boxes: HTMLElement[] = []
+  const width = container.clientWidth || window.innerWidth || 1
+  const height = container.clientHeight || window.innerHeight || 1
+
+  const autoBoxes: HTMLElement[] = []
+  const explicitBoxes: HTMLElement[] = []
   for (const el of Array.from(container.children)) {
     if (!(el instanceof HTMLElement)) continue
     if (!el.classList.contains('widget')) continue
     if (el.classList.contains('widget-grouped')) continue
-    if (!isAutoY(el)) continue
-    boxes.push(el)
+    if (isAutoY(el)) autoBoxes.push(el)
+    else explicitBoxes.push(el)
   }
-  if (boxes.length === 0) return
 
-  const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 1
-  const heights = boxes.map(box => box.offsetHeight)
+  // Auto-positioned widgets are stacked with an exact pixel gap.
+  const heights = autoBoxes.map(box => box.offsetHeight)
   const totalHeight =
-    heights.reduce((sum, h) => sum + h, 0) + widgetGap * Math.max(0, boxes.length - 1)
-
-  let cursor = (viewportHeight - totalHeight) / 2
-  boxes.forEach((box, i) => {
-    const height = heights[i] ?? 0
-    const center = cursor + height / 2
-    cursor += height + widgetGap
-    box.style.setProperty('--widget-y', (center / viewportHeight) * 100 + '%')
+    heights.reduce((sum, h) => sum + h, 0) + widgetGap * Math.max(0, autoBoxes.length - 1)
+  let cursor = (height - totalHeight) / 2
+  autoBoxes.forEach((box, i) => {
+    const h = heights[i] ?? 0
+    const center = cursor + h / 2
+    cursor += h + widgetGap
+    const cfg = boxConfigs.get(box) ?? {}
+    setEffectivePosition(
+      box,
+      percent(cfg.positionX, 50),
+      clampCenter(center, height, h / 2) / height * 100,
+      width,
+      height
+    )
   })
+
+  // Explicit positions are clamped so saved/imported widgets stay on-screen.
+  for (const box of explicitBoxes) {
+    const cfg = boxConfigs.get(box) ?? {}
+    setEffectivePosition(
+      box,
+      percent(cfg.positionX, 50),
+      percent(cfg.positionY, 50),
+      width,
+      height
+    )
+  }
+
+  // Group containers are clamped the same way.
+  for (const el of Array.from(container.children)) {
+    if (!(el instanceof HTMLElement)) continue
+    if (!el.classList.contains('widget-group')) continue
+    const cfg = groupConfigs.get(el) ?? {}
+    setEffectivePosition(
+      el,
+      percent(cfg.positionX, 50),
+      percent(cfg.positionY, 50),
+      width,
+      height
+    )
+  }
+
+  document.dispatchEvent(new Event(LAYOUT_PASS_EVENT))
 }
 
-function scheduleAutoLayout(): void {
+function scheduleLayoutPass(): void {
   if (rafId) return
-  rafId = requestAnimationFrame(autoLayout)
+  rafId = requestAnimationFrame(layoutPass)
+}
+
+/** Re-clamps all mounted widgets and groups to the current viewport. */
+export function reclampLayout(): void {
+  scheduleLayoutPass()
 }
 
 /** Sets the vertical gap (in pixels) between auto-positioned widgets. */
@@ -76,7 +164,7 @@ export function setWidgetGap(px: unknown): void {
   const next = Math.max(0, num(px, DEFAULT_GAP))
   if (next === widgetGap) return
   widgetGap = next
-  scheduleAutoLayout()
+  scheduleLayoutPass()
 }
 
 export function applyWidgetLayout(
@@ -100,7 +188,7 @@ export function applyWidgetLayout(
   } else {
     const x = percent(cfg.positionX, 50)
     // Tight centered cluster fallback; auto-positioned widgets are stacked
-    // with an exact pixel gap by autoLayout().
+    // with an exact pixel gap by layoutPass().
     const spread = 16
     const y = percent(cfg.positionY, 50 + (index - (total - 1) / 2) * spread)
     box.style.setProperty('--widget-x', x + '%')
@@ -124,7 +212,7 @@ export function applyWidgetLayout(
   boxConfigs.set(box, cfg)
   ensureObserver()
   if (resizeObserver) resizeObserver.observe(box)
-  scheduleAutoLayout()
+  scheduleLayoutPass()
 }
 
 export function applyGroupLayout(box: HTMLElement, config: GroupConfig | undefined): void {
@@ -134,6 +222,10 @@ export function applyGroupLayout(box: HTMLElement, config: GroupConfig | undefin
   box.style.transform = ''
   box.style.setProperty('--widget-x', percent(cfg.positionX, 50) + '%')
   box.style.setProperty('--widget-y', percent(cfg.positionY, 50) + '%')
+  groupConfigs.set(box, cfg)
+  ensureObserver()
+  if (resizeObserver) resizeObserver.observe(box)
+  scheduleLayoutPass()
 }
 
 /**

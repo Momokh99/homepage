@@ -3,6 +3,14 @@ import { renderSchemaForm } from './schemaForm'
 import { currentCSSForWidget } from './customCSS'
 import { renderWidgetStyleForm } from './styleForm'
 import { setWidgetStyleField } from './widgetStyle'
+import {
+  applyAnchor,
+  createLayoutToolbar,
+  recordLayoutSnapshot,
+  syncLayoutControls,
+  updateLayoutValue
+} from './layoutEdit'
+import type { Anchor, LayoutKey } from './layoutEdit'
 import type { Field, RegisteredWidget, Settings, WidgetInstance } from './types'
 
 let expandedId: string | null = null
@@ -12,6 +20,174 @@ type DraftChangeHandler = (
   groupName?: string,
   changedKey?: string
 ) => void
+
+type LayoutKind = 'widget' | 'group'
+
+type LayoutFieldSpec = {
+  key: LayoutKey
+  label: string
+  min: number
+  max: number
+  step: number
+  fallback: number
+  unit: string
+  clearable?: boolean
+}
+
+export function createLayoutField(
+  kind: LayoutKind,
+  id: string,
+  spec: LayoutFieldSpec
+): HTMLDivElement {
+  const row = document.createElement('div')
+  row.className = 'schema-row layout-row'
+
+  const label = document.createElement('span')
+  label.className = 'schema-label'
+  label.textContent = spec.label
+
+  const controls = document.createElement('div')
+  controls.className = 'layout-row-controls'
+
+  const range = document.createElement('input')
+  range.type = 'range'
+  range.className = 'layout-range'
+  range.min = String(spec.min)
+  range.max = String(spec.max)
+  range.step = String(spec.step)
+  range.value = String(spec.fallback)
+  range.dataset.layoutKey = spec.key
+  range.dataset.layoutKind = kind
+  range.dataset.layoutId = id
+  range.dataset.layoutRole = 'range'
+  range.dataset.layoutFallback = String(spec.fallback)
+  range.setAttribute('aria-label', spec.label)
+  range.addEventListener('input', () => {
+    const value = Number(range.value)
+    if (!Number.isFinite(value)) return
+    if (spec.key === 'height' && value === 0) {
+      updateLayoutValue(kind, id, spec.key, null, { record: false })
+    } else {
+      updateLayoutValue(kind, id, spec.key, value, { record: false })
+    }
+  })
+  range.addEventListener('change', () => {
+    recordLayoutSnapshot(id + ':' + spec.key)
+  })
+
+  const number = document.createElement('input')
+  number.type = 'number'
+  number.className = 'layout-number'
+  number.min = String(spec.min)
+  number.max = String(spec.max)
+  number.step = spec.step < 1 ? '0.1' : '1'
+  number.placeholder = 'Auto'
+  number.dataset.layoutKey = spec.key
+  number.dataset.layoutKind = kind
+  number.dataset.layoutId = id
+  number.dataset.layoutRole = 'number'
+  number.setAttribute('aria-label', spec.label + ' value')
+  number.addEventListener('input', () => {
+    const raw = number.value.trim()
+    if (raw === '') {
+      updateLayoutValue(kind, id, spec.key, null, { record: false })
+      return
+    }
+    const value = Number(raw)
+    if (!Number.isFinite(value) || value < 0) return
+    if (spec.key === 'height' && value === 0) {
+      updateLayoutValue(kind, id, spec.key, null, { record: false })
+    } else {
+      updateLayoutValue(kind, id, spec.key, value, { record: false })
+    }
+  })
+  number.addEventListener('change', () => {
+    const raw = number.value.trim()
+    if (raw === '') {
+      updateLayoutValue(kind, id, spec.key, null, { record: true })
+      return
+    }
+    const value = Number(raw)
+    if (!Number.isFinite(value)) return
+    const clamped = Math.min(spec.max, Math.max(spec.min, value))
+    updateLayoutValue(kind, id, spec.key, clamped, { record: true })
+    syncLayoutControls()
+  })
+  number.addEventListener('blur', () => syncLayoutControls())
+
+  const unit = document.createElement('span')
+  unit.className = 'layout-unit'
+  unit.textContent = spec.unit
+
+  controls.append(range, number, unit)
+
+  if (spec.clearable) {
+    const clear = document.createElement('button')
+    clear.type = 'button'
+    clear.className = 'layout-clear-btn'
+    clear.textContent = 'Auto'
+    clear.title = 'Clear ' + spec.label.toLowerCase()
+    clear.addEventListener('click', () => {
+      updateLayoutValue(kind, id, spec.key, null, { record: true })
+    })
+    controls.append(clear)
+  }
+
+  row.append(label, controls)
+  return row
+}
+
+const LAYOUT_ANCHORS: { anchor: Anchor; label: string }[] = [
+  { anchor: 'top-left', label: 'Top left' },
+  { anchor: 'top-center', label: 'Top center' },
+  { anchor: 'top-right', label: 'Top right' },
+  { anchor: 'middle-left', label: 'Middle left' },
+  { anchor: 'middle-center', label: 'Center' },
+  { anchor: 'middle-right', label: 'Middle right' },
+  { anchor: 'bottom-left', label: 'Bottom left' },
+  { anchor: 'bottom-center', label: 'Bottom center' },
+  { anchor: 'bottom-right', label: 'Bottom right' }
+]
+
+export function createLayoutAlignGrid(kind: LayoutKind, id: string): HTMLElement {
+  const grid = document.createElement('div')
+  grid.className = 'layout-align-grid'
+  grid.setAttribute('role', 'group')
+  grid.setAttribute('aria-label', 'Align to viewport')
+  for (const item of LAYOUT_ANCHORS) {
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'layout-align-cell'
+    btn.dataset.layoutAnchor = item.anchor
+    btn.title = item.label
+    btn.setAttribute('aria-label', item.label)
+    btn.textContent = '·'
+    btn.addEventListener('click', () => applyAnchor(kind, id, item.anchor))
+    grid.append(btn)
+  }
+  return grid
+}
+
+function createLayoutAutoButton(
+  kind: LayoutKind,
+  id: string,
+  label: string
+): HTMLButtonElement {
+  const btn = document.createElement('button')
+  btn.type = 'button'
+  btn.className = 'layout-clear-btn layout-auto-btn'
+  btn.textContent = label
+  btn.addEventListener('click', () => {
+    if (kind === 'group') {
+      updateLayoutValue('group', id, 'positionX', null, { record: false })
+      updateLayoutValue('group', id, 'positionY', null, { record: true })
+    } else {
+      updateLayoutValue('widget', id, 'positionX', null, { record: false })
+      updateLayoutValue('widget', id, 'positionY', null, { record: true })
+    }
+  })
+  return btn
+}
 
 /**
  * Merged view of a widget's effective config, so form controls show the
@@ -97,32 +273,50 @@ function renderGroups(
 
     const sliders = document.createElement('div')
     sliders.className = 'wm-group-sliders'
+    sliders.append(
+      createLayoutField('group', name, {
+        key: 'positionX',
+        label: 'X Position',
+        min: 0,
+        max: 100,
+        step: 1,
+        fallback: 50,
+        unit: '%'
+      }),
+      createLayoutField('group', name, {
+        key: 'positionY',
+        label: 'Y Position',
+        min: 0,
+        max: 100,
+        step: 1,
+        fallback: 50,
+        unit: '%'
+      })
+    )
 
-    const updateGroupPosition = (key: string, val: unknown): void => {
-      if (typeof val !== 'number' || !Number.isFinite(val)) return
-      const group = groups[name]
-      if (!group) return
-      if (key === 'positionX') group.positionX = val
-      else if (key === 'positionY') group.positionY = val
-      onChange(undefined, name)
-    }
-
-    const xSchema: Field[] = [
-      { key: 'positionX', label: 'X Position %', type: 'range', min: 0, max: 100, step: 1 }
-    ]
-    const xForm = renderSchemaForm(xSchema, g, updateGroupPosition)
-    const ySchema: Field[] = [
-      { key: 'positionY', label: 'Y Position %', type: 'range', min: 0, max: 100, step: 1 }
-    ]
-    const yForm = renderSchemaForm(ySchema, g, updateGroupPosition)
-    sliders.append(xForm, yForm)
+    const tools = document.createElement('div')
+    tools.className = 'wm-group-tools'
+    tools.append(createLayoutAlignGrid('group', name), createLayoutAutoButton('group', name, 'Auto'))
+    const ungroup = document.createElement('button')
+    ungroup.type = 'button'
+    ungroup.className = 'wm-group-ungroup'
+    ungroup.textContent = 'Ungroup'
+    ungroup.addEventListener('click', () => {
+      for (const w of draft.widgets || []) {
+        if (w.config?.group !== name) continue
+        w.config.group = ''
+        onChange(w, undefined, 'group')
+      }
+      onRerender()
+    })
+    tools.append(ungroup)
 
     const members = (draft.widgets || []).filter(w => w.config?.group === name)
     const count = document.createElement('div')
     count.className = 'wm-group-count'
     count.textContent = members.length ? `${members.length} widget${members.length > 1 ? 's' : ''}` : 'No widgets assigned'
 
-    card.append(header, sliders, count)
+    card.append(header, sliders, count, tools)
     section.append(card)
   }
 
@@ -310,35 +504,86 @@ function createWidgetRow(
     layoutTitle.textContent = 'Layout'
     layoutSection.append(layoutTitle)
 
-    const layoutSchema: Field[] = []
     if (groupNames.length > 0) {
-      layoutSchema.push({ key: 'group', label: 'Group', type: 'select', options: ['(none)', ...groupNames] })
-    }
-    if (!isCurrentlyGrouped) {
-      layoutSchema.push(
-        { key: 'positionX', label: 'X Position %', type: 'range', min: 0, max: 100, step: 1 },
-        { key: 'positionY', label: 'Y Position %', type: 'range', min: 0, max: 100, step: 1 }
-      )
-    }
-    layoutSchema.push(
-      { key: 'width',  label: 'Width px',  type: 'range', min: 50, max: 1200, step: 10 },
-      { key: 'height', label: 'Height px', type: 'range', min: 0, max: 800, step: 10 }
-    )
-
-    const layoutForm = renderSchemaForm(layoutSchema, values, (key, val) => {
-      const inst = (draft.widgets || []).find(w => w.instanceId === instance.instanceId)
-      if (inst) {
+      const groupSchema: Field[] = [
+        { key: 'group', label: 'Group', type: 'select', options: ['(none)', ...groupNames] }
+      ]
+      const groupForm = renderSchemaForm(groupSchema, values, (key, val) => {
+        const inst = (draft.widgets || []).find(w => w.instanceId === instance.instanceId)
+        if (!inst) return
         inst.config ??= {}
         if (key === 'group') {
           inst.config.group = val === '(none)' || typeof val !== 'string' ? '' : val
         } else {
           inst.config[key] = val
         }
-        onChange(inst, key)
+        onChange(inst, undefined, key)
         if (key === 'group') onRerender()
-      }
-    })
-    layoutSection.append(layoutForm)
+      })
+      layoutSection.append(groupForm)
+    }
+
+    if (!isCurrentlyGrouped) {
+      layoutSection.append(
+        createLayoutField('widget', instance.instanceId, {
+          key: 'positionX',
+          label: 'X Position',
+          min: 0,
+          max: 100,
+          step: 1,
+          fallback: 50,
+          unit: '%'
+        }),
+        createLayoutField('widget', instance.instanceId, {
+          key: 'positionY',
+          label: 'Y Position',
+          min: 0,
+          max: 100,
+          step: 1,
+          fallback: 50,
+          unit: '%'
+        })
+      )
+      const alignRow = document.createElement('div')
+      alignRow.className = 'layout-align-row'
+      alignRow.append(
+        createLayoutAlignGrid('widget', instance.instanceId),
+        createLayoutAutoButton('widget', instance.instanceId, 'Auto position')
+      )
+      layoutSection.append(alignRow)
+    }
+
+    const liveBox = document.querySelector<HTMLElement>(
+      '.widget[data-instance-id="' + CSS.escape(instance.instanceId) + '"]'
+    )
+    let autoWidth = 200
+    let autoHeight = 80
+    if (liveBox) {
+      autoWidth = Math.max(50, Math.min(1200, Math.round(liveBox.offsetWidth)))
+      autoHeight = Math.max(0, Math.min(800, Math.round(liveBox.offsetHeight)))
+    }
+    layoutSection.append(
+      createLayoutField('widget', instance.instanceId, {
+        key: 'width',
+        label: 'Width',
+        min: 50,
+        max: 1200,
+        step: 10,
+        fallback: autoWidth,
+        unit: 'px',
+        clearable: true
+      }),
+      createLayoutField('widget', instance.instanceId, {
+        key: 'height',
+        label: 'Height',
+        min: 0,
+        max: 800,
+        step: 10,
+        fallback: autoHeight,
+        unit: 'px',
+        clearable: true
+      })
+    )
 
     // Spacing section
     const spacingSection = document.createElement('div')
@@ -357,7 +602,7 @@ function createWidgetRow(
       if (inst) {
         inst.config ??= {}
         inst.config[key] = val
-        onChange(inst, key)
+        onChange(inst, undefined, key)
       }
     })
     spacingSection.append(spacingForm)
@@ -380,7 +625,7 @@ function createWidgetRow(
         const inst = (draft.widgets || []).find(w => w.instanceId === instance.instanceId)
         if (!inst) return
         if (inst.config) delete inst.config.style
-        onChange(inst, 'style')
+        onChange(inst, undefined, 'style')
         onRerender()
       })
       styleTitleRow.append(resetBtn)
@@ -394,7 +639,7 @@ function createWidgetRow(
         inst.config.style ??= {}
         if (key === 'color' && val === undefined) delete inst.config.style.color
         else setWidgetStyleField(inst.config.style, key, val)
-        onChange(inst, 'style')
+        onChange(inst, undefined, 'style')
       }
     }, draft.widgetStyle, { background: draft.background })
     styleSection.append(styleForm)
@@ -413,7 +658,7 @@ function createWidgetRow(
         if (inst) {
           inst.config ??= {}
           inst.config[key] = val
-          onChange(inst, key)
+          onChange(inst, undefined, key)
         }
       })
       widgetSection.append(widgetForm)
@@ -430,7 +675,7 @@ function createWidgetRow(
         if (inst) {
           inst.config ??= {}
           inst.config[key] = val
-          onChange(inst, key)
+          onChange(inst, undefined, key)
         }
       })
       widgetSection.append(cssForm)
@@ -454,14 +699,14 @@ export function mountWidgetManager(
   draft: Settings,
   onChange: DraftChangeHandler
 ): void {
-  content.innerHTML = ''
-
-  const onRerender = (): void => {
-    content.innerHTML = ''
+  const renderAll = (): void => {
+    content.replaceChildren()
+    content.append(createLayoutToolbar())
     renderGroups(content, draft, onChange, onRerender)
     renderList(content, draft, onChange, onRerender)
+    syncLayoutControls()
   }
+  const onRerender = (): void => renderAll()
 
-  renderGroups(content, draft, onChange, onRerender)
-  renderList(content, draft, onChange, onRerender)
+  renderAll()
 }
