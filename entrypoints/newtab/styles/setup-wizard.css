@@ -959,7 +959,7 @@
 
 .setup-style-panel {
   position: fixed;
-  top: 84px;
+  top: calc(var(--setup-topbar-bottom, 72px) + 12px);
   left: 18px;
   bottom: 112px;
   z-index: 400;
@@ -1075,17 +1075,54 @@
     display: none;
   }
 
+  .setup-fullscreen-topbar-right {
+    margin-left: auto;
+  }
+
+  /* On phones the style panel becomes a bottom sheet above the toolbar. */
   .setup-style-panel {
-    top: 104px;
+    top: auto;
     left: 10px;
     right: 10px;
-    bottom: 190px;
+    bottom: 10px;
     width: auto;
+    max-height: min(68vh, calc(100vh - var(--setup-topbar-bottom, 110px) - 20px));
+    z-index: 405;
+    border-radius: 14px;
   }
 }
 
-@media (max-width: 640px) {
-  .setup-style-panel {
-    top: 104px;
-  }
+/* ---------- Focus visibility ---------- */
+
+.setup-btn:focus-visible,
+.setup-widget-option:focus-visible,
+.setup-config-tab:focus-visible,
+.setup-style-tab:focus-visible,
+.setup-clock-tile:focus-visible,
+.setup-css-toggle:focus-visible,
+.setup-style-toggle:focus-visible,
+.setup-style-panel-close:focus-visible,
+.setup-fullscreen-topbar button:focus-visible,
+.setup-layout-toolbar button:focus-visible,
+.setup-layout-toolbar select:focus-visible,
+.setup-overlay select:focus-visible,
+.setup-overlay input:focus-visible,
+.setup-overlay textarea:focus-visible,
+.setup-overlay summary:focus-visible,
+.setup-confirm-modal button:focus-visible,
+.setup-overlay .style-preset-chip:focus-visible,
+.setup-overlay .appearance-swatch:focus-visible,
+.setup-overlay .appearance-bg-type-btn:focus-visible,
+.setup-style-panel .style-preset-chip:focus-visible,
+.setup-style-panel .appearance-swatch:focus-visible,
+.setup-theme-section .style-preset-chip:focus-visible,
+.setup-theme-section .appearance-swatch:focus-visible {
+  outline: 2px solid hsl(200 90% 70%);
+  outline-offset: 2px;
+}
+
+.setup-css-editor textarea:focus-visible {
+  outline: 2px solid hsl(200 90% 70%);
+  outline-offset: 1px;
+  border-color: hsl(0 0% 65%);
 }

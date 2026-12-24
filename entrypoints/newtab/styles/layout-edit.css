@@ -207,6 +207,12 @@
   cursor: default;
 }
 
+.layout-tool-btn:focus-visible,
+.layout-grid-select:focus-visible {
+  outline: 2px solid hsl(200 90% 70%);
+  outline-offset: 2px;
+}
+
 .layout-align-btn {
   min-width: 26px;
   font-size: 13px;
@@ -371,6 +377,57 @@
   backdrop-filter: blur(10px);
   box-shadow: 0 12px 32px hsl(0 0% 0% / 35%);
   pointer-events: auto;
+  transition: opacity 0.12s ease;
+}
+
+/* Get out of the way while a widget is being dragged or resized. */
+.layout-dragging .setup-layout-toolbar {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.setup-layout-toolbar.collapsed {
+  padding: 6px 8px;
+}
+
+.setup-layout-toolbar-toggle {
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid hsl(0 0% 30%);
+  background: hsl(0 0% 100% / 5%);
+  color: hsl(0 0% 85%);
+  font-size: 11px;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.setup-layout-toolbar-toggle:hover {
+  border-color: hsl(0 0% 55%);
+  background: hsl(0 0% 100% / 10%);
+}
+
+.setup-layout-toolbar-chevron {
+  font-size: 10px;
+  transition: transform 0.15s;
+}
+
+.setup-layout-toolbar.collapsed .setup-layout-toolbar-chevron {
+  transform: rotate(180deg);
+}
+
+.setup-layout-toolbar-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.setup-layout-toolbar-body[hidden] {
+  display: none;
 }
 
 .setup-layout-toolbar .layout-toolbar {
