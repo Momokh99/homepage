@@ -1,4 +1,5 @@
 import { isRecord } from './config'
+import { toHexColor } from './cssColor'
 import type { Field } from './types'
 
 function textValue(value: unknown): string {
@@ -32,31 +33,6 @@ export function renderSchemaForm(
   }
 
   return form
-}
-
-/**
- * Normalizes any CSS color (hsl(), rgb(), named, …) to #rrggbb so it can
- * be displayed in <input type="color">.
- */
-function toHexColor(value: unknown, fallback = '#ffffff'): string {
-  if (typeof value !== 'string' || !value) return fallback
-  if (/^#[0-9a-fA-F]{6}$/.test(value)) return value
-  const ctx = document.createElement('canvas').getContext('2d')
-  if (!ctx) return fallback
-  ctx.fillStyle = '#000000'
-  ctx.fillStyle = value
-  const normalized = ctx.fillStyle
-  if (typeof normalized !== 'string') return fallback
-  if (/^#[0-9a-fA-F]{6}$/.test(normalized)) return normalized
-  const m = normalized.match(/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/)
-  if (m) {
-    const r = m[1]
-    const g = m[2]
-    const b = m[3]
-    if (r == null || g == null || b == null) return fallback
-    return '#' + [r, g, b].map(n => (+n).toString(16).padStart(2, '0')).join('')
-  }
-  return fallback
 }
 
 function createControl(

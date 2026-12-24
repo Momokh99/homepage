@@ -7,7 +7,8 @@
  * @module widgetStyle
  */
 
-import type { FontFamily, TextAlign, WidgetStyle } from './types'
+import { isFontFamily, isTextAlign } from './validators'
+import type { WidgetStyle } from './types'
 
 const FONT_STACKS: Record<string, string> = {
   system: "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, 'Open Sans', 'Helvetica Neue', sans-serif",
@@ -24,20 +25,6 @@ export const DEFAULT_WIDGET_STYLE: WidgetStyle = {
   color: '#d9d9d9',
   align: 'center',
   opacity: 100
-}
-
-function isFontFamily(value: unknown): value is FontFamily {
-  return (
-    value === 'system' ||
-    value === 'serif' ||
-    value === 'monospace' ||
-    value === 'rounded' ||
-    value === 'custom'
-  )
-}
-
-function isTextAlign(value: unknown): value is TextAlign {
-  return value === 'left' || value === 'center' || value === 'right'
 }
 
 export function isWidgetStyleKey(key: string): key is keyof WidgetStyle {

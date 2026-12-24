@@ -1,47 +1,50 @@
-import { isRecord } from './config'
 import { getWidget } from './registry'
-import { LAYOUT_PASS_EVENT, defaultWidgetPosition } from './layout'
+import { LAYOUT_PASS_EVENT, defaultWidgetPosition, findWidgetInstance } from './layout'
+import { groupBox, widgetBox } from './dom'
+import {
+  candidateLines as collectCandidateLines,
+  snapEdge,
+  snapRect,
+  type Rect
+} from './layoutSnap'
+import {
+  applyLayoutSnapshot,
+  captureLayoutSnapshot,
+  type LayoutSnapshot
+} from './layoutSnapshot'
+import {
+  createLayoutToolbarElement,
+  loadLayoutPrefs,
+  saveLayoutPrefs,
+  syncLayoutToolbars,
+  type LayoutAlignMode,
+  type LayoutPrefs,
+  type LayoutToolbarState
+} from './layoutToolbar'
 import type { Settings, WidgetConfig, WidgetInstance } from './types'
 
 export type LayoutKey = 'positionX' | 'positionY' | 'width' | 'height'
 type TargetKind = 'widget' | 'group'
 type ResizeDir = 'nw' | 'ne' | 'sw' | 'se'
 export type Anchor = 'top-left' | 'top-center' | 'top-right' | 'middle-left' | 'middle-center' | 'middle-right' | 'bottom-left' | 'bottom-center' | 'bottom-right'
-type AlignMode = 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom'
 
-type WidgetLayoutSnapshot = {
-  positionX?: number
-  positionY?: number
-  width?: number
-  height?: number
-}
-type GroupLayoutSnapshot = {
-  positionX?: number
-  positionY?: number
-}
-type LayoutSnapshot = {
-  widgets: Record<string, WidgetLayoutSnapshot>
-  groups: Record<string, GroupLayoutSnapshot>
-}
-
-type LayoutPrefs = {
-  snap: boolean
-  grid: number
-  showGrid: boolean
-}
+export const LAYOUT_ANCHORS: readonly { anchor: Anchor; label: string }[] = [
+  { anchor: 'top-left', label: 'Top left' },
+  { anchor: 'top-center', label: 'Top center' },
+  { anchor: 'top-right', label: 'Top right' },
+  { anchor: 'middle-left', label: 'Middle left' },
+  { anchor: 'middle-center', label: 'Center' },
+  { anchor: 'middle-right', label: 'Middle right' },
+  { anchor: 'bottom-left', label: 'Bottom left' },
+  { anchor: 'bottom-center', label: 'Bottom center' },
+  { anchor: 'bottom-right', label: 'Bottom right' }
+]
 
 type LayoutContext = {
   getDraft: () => Settings | null
   preview: () => void
-}
-
-type Rect = {
-  left: number
-  top: number
-  right: number
-  bottom: number
-  width: number
-  height: number
+  onSelectionChange?: (targets: { kind: TargetKind; id: string }[]) => void
+  onDragChange?: (dragging: boolean, moved: boolean) => void
 }
 
 type TargetEntry = {
@@ -84,13 +87,9 @@ type DragState = {
   moved: boolean
 }
 
-const PREFS_KEY = 'homepage.layoutPrefs'
-const DEFAULT_PREFS: LayoutPrefs = { snap: true, grid: 16, showGrid: false }
-const SNAP_THRESHOLD = 8
 const MIN_RECT_W = 40
 const MIN_RECT_H = 24
 const HISTORY_LIMIT = 100
-const LAYOUT_KEYS: readonly LayoutKey[] = ['positionX', 'positionY', 'width', 'height']
 
 let ctx: LayoutContext | null = null
 let active = false
@@ -116,31 +115,7 @@ let historyIndex = -1
 let lastRecordKey = ''
 let lastRecordTime = 0
 
-let prefs: LayoutPrefs = loadPrefs()
-
-function loadPrefs(): LayoutPrefs {
-  try {
-    const raw = localStorage.getItem(PREFS_KEY)
-    if (!raw) return { ...DEFAULT_PREFS }
-    const parsed: unknown = JSON.parse(raw)
-    if (!isRecord(parsed)) return { ...DEFAULT_PREFS }
-    const snap = typeof parsed.snap === 'boolean' ? parsed.snap : DEFAULT_PREFS.snap
-    const gridRaw = typeof parsed.grid === 'number' ? parsed.grid : DEFAULT_PREFS.grid
-    const grid = gridRaw === 8 || gridRaw === 16 || gridRaw === 32 ? gridRaw : DEFAULT_PREFS.grid
-    const showGrid = typeof parsed.showGrid === 'boolean' ? parsed.showGrid : DEFAULT_PREFS.showGrid
-    return { snap, grid, showGrid }
-  } catch {
-    return { ...DEFAULT_PREFS }
-  }
-}
-
-function savePrefs(): void {
-  try {
-    localStorage.setItem(PREFS_KEY, JSON.stringify(prefs))
-  } catch {
-    // Storage may be unavailable; preferences are optional.
-  }
-}
+let prefs: LayoutPrefs = loadLayoutPrefs()
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
@@ -152,10 +127,6 @@ function round2(value: number): number {
 
 function keyFor(kind: TargetKind, id: string): string {
   return kind + ':' + id
-}
-
-function findWidget(draft: Settings, id: string): WidgetInstance | undefined {
-  return (draft.widgets || []).find(w => w.instanceId === id)
 }
 
 function ensureWidgetConfig(inst: WidgetInstance): WidgetConfig {
@@ -225,13 +196,13 @@ function createOverlayBox(kind: TargetKind, id: string, el: HTMLElement): HTMLEl
       handle.title = 'Drag to resize · Double-click to reset size'
       handle.setAttribute('aria-label', 'Resize ' + label + ' ' + dir)
       handle.addEventListener('pointerdown', e => onResizePointerDown(e, id, dir))
-      handle.addEventListener('keydown', e => onResizeKeydown(e, id, dir))
+      handle.addEventListener('keydown', e => onResizeKeydown(e, id))
       handle.addEventListener('dblclick', e => {
         e.preventDefault()
         e.stopPropagation()
         const draft = ctx?.getDraft()
         if (!draft) return
-        const inst = findWidget(draft, id)
+        const inst = findWidgetInstance(draft, id)
         if (!inst?.config) return
         delete inst.config.width
         delete inst.config.height
@@ -288,9 +259,11 @@ function updateOverlay(): void {
     boxes.delete(key)
   }
 
+  const selectionSize = selection.size
   for (const key of Array.from(selection)) {
     if (!seen.has(key)) selection.delete(key)
   }
+  if (selection.size !== selectionSize) notifySelection()
   syncToolbar()
 }
 
@@ -379,10 +352,25 @@ function onContainerPointerDown(e: PointerEvent): void {
   }
 }
 
+function notifySelection(): void {
+  if (!ctx?.onSelectionChange) return
+  const targets: { kind: TargetKind; id: string }[] = []
+  for (const key of selection) {
+    const rec = boxes.get(key)
+    if (rec) targets.push({ kind: rec.kind, id: rec.id })
+  }
+  ctx.onSelectionChange(targets)
+}
+
+function notifyDrag(dragging: boolean, moved: boolean): void {
+  ctx?.onDragChange?.(dragging, moved)
+}
+
 function syncSelection(): void {
   for (const [key, rec] of boxes) {
     rec.box.classList.toggle('selected', selection.has(key))
   }
+  notifySelection()
   syncToolbar()
 }
 
@@ -502,56 +490,11 @@ function deactivateOverlay(): void {
 /* ---------- Snapshots & history ---------- */
 
 function captureSnapshot(): LayoutSnapshot {
-  const draft = ctx?.getDraft()
-  const widgets: Record<string, WidgetLayoutSnapshot> = {}
-  const groups: Record<string, GroupLayoutSnapshot> = {}
-  if (draft) {
-    for (const inst of draft.widgets || []) {
-      const out: WidgetLayoutSnapshot = {}
-      const cfg = inst.config
-      if (cfg) {
-        for (const key of LAYOUT_KEYS) {
-          const value = cfg[key]
-          if (typeof value === 'number' && Number.isFinite(value)) out[key] = value
-        }
-      }
-      widgets[inst.instanceId] = out
-    }
-    for (const [name, g] of Object.entries(draft.groups || {})) {
-      const out: GroupLayoutSnapshot = {}
-      if (typeof g.positionX === 'number' && Number.isFinite(g.positionX)) {
-        out.positionX = g.positionX
-      }
-      if (typeof g.positionY === 'number' && Number.isFinite(g.positionY)) {
-        out.positionY = g.positionY
-      }
-      groups[name] = out
-    }
-  }
-  return { widgets, groups }
+  return captureLayoutSnapshot(ctx?.getDraft())
 }
 
 function applySnapshot(snapshot: LayoutSnapshot): void {
-  const draft = ctx?.getDraft()
-  if (!draft) return
-  for (const [id, vals] of Object.entries(snapshot.widgets)) {
-    const inst = findWidget(draft, id)
-    if (!inst) continue
-    const cfg = ensureWidgetConfig(inst)
-    for (const key of LAYOUT_KEYS) {
-      const value = vals[key]
-      if (value == null) delete cfg[key]
-      else cfg[key] = value
-    }
-  }
-  for (const [name, vals] of Object.entries(snapshot.groups)) {
-    const group = draft.groups?.[name]
-    if (!group) continue
-    if (vals.positionX == null) delete group.positionX
-    else group.positionX = vals.positionX
-    if (vals.positionY == null) delete group.positionY
-    else group.positionY = vals.positionY
-  }
+  applyLayoutSnapshot(ctx?.getDraft(), snapshot)
 }
 
 export function recordLayoutSnapshot(coalesceKey?: string): void {
@@ -618,7 +561,7 @@ export function updateLayoutValue(
   if (!draft) return
   const valid = value != null && Number.isFinite(value) ? value : undefined
   if (kind === 'widget') {
-    const inst = findWidget(draft, id)
+    const inst = findWidgetInstance(draft, id)
     if (!inst) return
     const cfg = ensureWidgetConfig(inst)
     if (valid === undefined) {
@@ -677,7 +620,7 @@ export function syncLayoutControls(): void {
       const group = draft.groups?.[id]
       if (group) value = readConfigValue(group as Record<string, unknown>, key)
     } else if (kind === 'widget') {
-      const inst = findWidget(draft, id)
+      const inst = findWidgetInstance(draft, id)
       if (inst?.config) value = readConfigValue(inst.config, key)
     }
     if (role === 'range') {
@@ -693,79 +636,26 @@ export function syncLayoutControls(): void {
 
 /* ---------- Selection, snapping, dragging & resizing ---------- */
 
-type SnapResult = {
-  dx: number
-  dy: number
-  guideX: number | null
-  guideY: number | null
-}
-
 function candidateLines(exclude: Set<string>, containerRect: DOMRect): { xs: number[]; ys: number[] } {
-  const xs = [containerRect.width / 2, 0, containerRect.width]
-  const ys = [containerRect.height / 2, 0, containerRect.height]
-  if (!container) return { xs, ys }
-  for (const entry of targetEntries(container)) {
-    const key = keyFor(entry.kind, entry.id)
-    if (exclude.has(key)) continue
-    const rect = rectOf(entry.el, containerRect)
-    xs.push(rect.left, (rect.left + rect.right) / 2, rect.right)
-    ys.push(rect.top, (rect.top + rect.bottom) / 2, rect.bottom)
-  }
-  return { xs, ys }
+  const targets = (container ? targetEntries(container) : []).map(entry => ({
+    key: keyFor(entry.kind, entry.id),
+    rect: rectOf(entry.el, containerRect)
+  }))
+  return collectCandidateLines(exclude, containerRect, targets)
 }
 
-function bestLineSnap(ownLines: number[], lines: number[]): { delta: number; line: number } | null {
-  let best: { delta: number; line: number } | null = null
-  for (const own of ownLines) {
-    for (const line of lines) {
-      const delta = line - own
-      if (Math.abs(delta) > SNAP_THRESHOLD) continue
-      if (!best || Math.abs(delta) < Math.abs(best.delta)) best = { delta, line }
+function beginDrag(handle: EventTarget | null): void {
+  if (!drag) return
+  if (handle instanceof HTMLElement) {
+    try {
+      handle.setPointerCapture(drag.pointerId)
+    } catch {
+      // Pointer capture is best-effort.
     }
   }
-  return best
-}
-
-function snapRect(
-  rect: Rect,
-  xs: number[],
-  ys: number[],
-  altKey: boolean
-): SnapResult {
-  if (!prefs.snap || altKey) return { dx: 0, dy: 0, guideX: null, guideY: null }
-  const snapX = bestLineSnap([rect.left, (rect.left + rect.right) / 2, rect.right], xs)
-  const snapY = bestLineSnap([rect.top, (rect.top + rect.bottom) / 2, rect.bottom], ys)
-  let dx = 0
-  let dy = 0
-  let guideX: number | null = null
-  let guideY: number | null = null
-  if (snapX) {
-    dx = snapX.delta
-    guideX = snapX.line
-  } else if (prefs.grid > 0) {
-    dx = Math.round(rect.left / prefs.grid) * prefs.grid - rect.left
-  }
-  if (snapY) {
-    dy = snapY.delta
-    guideY = snapY.line
-  } else if (prefs.grid > 0) {
-    dy = Math.round(rect.top / prefs.grid) * prefs.grid - rect.top
-  }
-  return { dx, dy, guideX, guideY }
-}
-
-function snapEdge(
-  value: number,
-  lines: number[],
-  altKey: boolean
-): { delta: number; line: number | null } {
-  if (!prefs.snap || altKey) return { delta: 0, line: null }
-  const best = bestLineSnap([value], lines)
-  if (best) return { delta: best.delta, line: best.line }
-  if (prefs.grid > 0) {
-    return { delta: Math.round(value / prefs.grid) * prefs.grid - value, line: null }
-  }
-  return { delta: 0, line: null }
+  document.body.classList.add('layout-dragging')
+  notifyDrag(true, false)
+  startWindowDrag(onDragMove, onDragEnd)
 }
 
 function startWindowDrag(onMove: (e: PointerEvent) => void, onEnd: (e: PointerEvent) => void): void {
@@ -842,16 +732,7 @@ function onDragPointerDown(e: PointerEvent, kind: TargetKind, id: string): void 
     moved: false
   }
 
-  const handle = e.currentTarget
-  if (handle instanceof HTMLElement) {
-    try {
-      handle.setPointerCapture(e.pointerId)
-    } catch {
-      // Pointer capture is best-effort.
-    }
-  }
-  document.body.classList.add('layout-dragging')
-  startWindowDrag(onDragMove, onDragEnd)
+  beginDrag(e.currentTarget)
 }
 
 function clampMoveDelta(combined: Rect, dx: number, dy: number, width: number, height: number): { dx: number; dy: number } {
@@ -877,7 +758,7 @@ function writeTargetPosition(
   cyPercent: number
 ): void {
   if (target.kind === 'widget') {
-    const inst = findWidget(draft, target.id)
+    const inst = findWidgetInstance(draft, target.id)
     if (!inst) return
     const cfg = ensureWidgetConfig(inst)
     cfg.positionX = round2(clamp(cxPercent, 0, 100))
@@ -918,7 +799,7 @@ function handleMove(e: PointerEvent): void {
   }
   const excluded = new Set(drag.targets.map(t => t.key))
   const lines = candidateLines(excluded, containerRect)
-  const snap = snapRect(proposed, lines.xs, lines.ys, e.altKey)
+  const snap = snapRect(proposed, lines.xs, lines.ys, e.altKey, prefs)
   const clamped = clampMoveDelta(
     drag.combined,
     rawDx + snap.dx,
@@ -966,11 +847,9 @@ function onResizePointerDown(e: PointerEvent, id: string, dir: ResizeDir): void 
   e.stopPropagation()
   const draft = ctx?.getDraft()
   if (!draft) return
-  const inst = findWidget(draft, id)
+  const inst = findWidgetInstance(draft, id)
   if (!inst) return
-  const el = container.querySelector<HTMLElement>(
-    '.widget[data-instance-id="' + CSS.escape(id) + '"]'
-  )
+  const el = widgetBox(id)
   if (!el) return
 
   const key = keyFor('widget', id)
@@ -994,16 +873,7 @@ function onResizePointerDown(e: PointerEvent, id: string, dir: ResizeDir): void 
     moved: false
   }
 
-  const handle = e.currentTarget
-  if (handle instanceof HTMLElement) {
-    try {
-      handle.setPointerCapture(e.pointerId)
-    } catch {
-      // Pointer capture is best-effort.
-    }
-  }
-  document.body.classList.add('layout-dragging')
-  startWindowDrag(onDragMove, onDragEnd)
+  beginDrag(e.currentTarget)
 }
 
 function handleResize(e: PointerEvent): void {
@@ -1036,8 +906,8 @@ function handleResize(e: PointerEvent): void {
     const lines = candidateLines(excluded, containerRect)
     const movingX = info.dir.includes('e') ? right : left
     const movingY = info.dir.includes('s') ? bottom : top
-    const sx = snapEdge(movingX, lines.xs, e.altKey)
-    const sy = snapEdge(movingY, lines.ys, e.altKey)
+    const sx = snapEdge(movingX, lines.xs, e.altKey, prefs)
+    const sy = snapEdge(movingY, lines.ys, e.altKey, prefs)
     if (info.dir.includes('e')) right += sx.delta
     else left += sx.delta
     if (info.dir.includes('s')) bottom += sy.delta
@@ -1076,7 +946,7 @@ function handleResize(e: PointerEvent): void {
   const height = bottom - top
   const centerX = (left + right) / 2
   const centerY = (top + bottom) / 2
-  const inst = findWidget(draft, info.id)
+  const inst = findWidgetInstance(draft, info.id)
   if (inst) {
     const cfg = ensureWidgetConfig(inst)
     cfg.width = Math.max(10, Math.round(width))
@@ -1103,6 +973,7 @@ function onDragEnd(e: PointerEvent): void {
   const snapshot = drag.startSnapshot
   const cancelled = e.type === 'pointercancel'
   cleanupDrag()
+  notifyDrag(false, moved || cancelled)
   showGuides(null, null)
   hideHud()
   if (cancelled) {
@@ -1134,6 +1005,7 @@ function cancelDrag(restore = true): void {
   if (!drag) return
   const snapshot = drag.startSnapshot
   cleanupDrag()
+  notifyDrag(false, true)
   showGuides(null, null)
   hideHud()
   if (restore) restoreSnapshot(snapshot)
@@ -1198,7 +1070,7 @@ function currentPosition(
       y: typeof g?.positionY === 'number' ? g.positionY : 50
     }
   }
-  const inst = findWidget(draft, id)
+  const inst = findWidgetInstance(draft, id)
   return {
     x: typeof inst?.config?.positionX === 'number' ? inst.config.positionX : 50,
     y: typeof inst?.config?.positionY === 'number' ? inst.config.positionY : 50
@@ -1218,18 +1090,16 @@ function centerSelection(): void {
   announce('Centered')
 }
 
-function onResizeKeydown(e: KeyboardEvent, id: string, dir: ResizeDir): void {
+function onResizeKeydown(e: KeyboardEvent, id: string): void {
   if (!ctx) return
   if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return
   e.preventDefault()
   e.stopPropagation()
   const draft = ctx.getDraft()
   if (!draft) return
-  const inst = findWidget(draft, id)
+  const inst = findWidgetInstance(draft, id)
   if (!inst || !container) return
-  const el = container.querySelector<HTMLElement>(
-    '.widget[data-instance-id="' + CSS.escape(id) + '"]'
-  )
+  const el = widgetBox(id)
   if (!el) return
   const cfg = ensureWidgetConfig(inst)
   const cssW = typeof cfg.width === 'number' ? cfg.width : el.offsetWidth
@@ -1241,7 +1111,6 @@ function onResizeKeydown(e: KeyboardEvent, id: string, dir: ResizeDir): void {
   else if (e.key === 'ArrowUp') cfg.height = Math.max(10, Math.round(cssH - step))
   applyLive()
   recordLayoutSnapshot('resize-key')
-  void dir
   announce('Widget resized')
 }
 
@@ -1259,7 +1128,7 @@ function selectedItems(): { kind: TargetKind; id: string; rect: Rect }[] {
   return items
 }
 
-function alignSelection(mode: AlignMode): void {
+function alignSelection(mode: LayoutAlignMode): void {
   const draft = ctx?.getDraft()
   if (!draft || !container) return
   const items = selectedItems()
@@ -1295,62 +1164,50 @@ function distributeSelection(axis: 'x' | 'y'): void {
   const containerRect = container.getBoundingClientRect()
   const W = containerRect.width
   const H = containerRect.height
-  if (axis === 'x') {
-    const sorted = [...items].sort((a, b) => a.rect.left - b.rect.left)
-    const first = sorted[0]
-    const last = sorted[sorted.length - 1]
-    if (!first || !last) return
-    const spanStart = Math.min(...items.map(i => i.rect.left))
-    const spanEnd = Math.max(...items.map(i => i.rect.right))
-    const total = sorted.reduce((sum, item) => sum + item.rect.width, 0)
-    const gap = (spanEnd - spanStart - total) / (sorted.length - 1)
-    if (gap >= 0) {
-      let cursor = spanStart
-      for (const item of sorted) {
-        const cx = cursor + item.rect.width / 2
-        const cy = (item.rect.top + item.rect.bottom) / 2
-        writeTargetPosition(draft, item, (cx / W) * 100, (cy / H) * 100)
-        cursor += item.rect.width + gap
-      }
-    } else {
-      const startCenter = spanStart + first.rect.width / 2
-      const endCenter = spanEnd - last.rect.width / 2
-      sorted.forEach((item, i) => {
-        const t = i / (sorted.length - 1)
-        const raw = startCenter + (endCenter - startCenter) * t
-        const cx = clamp(raw, spanStart + item.rect.width / 2, spanEnd - item.rect.width / 2)
-        const cy = (item.rect.top + item.rect.bottom) / 2
-        writeTargetPosition(draft, item, (cx / W) * 100, (cy / H) * 100)
-      })
+
+  const horizontal = axis === 'x'
+  const startKey = horizontal ? ('left' as const) : ('top' as const)
+  const endKey = horizontal ? ('right' as const) : ('bottom' as const)
+  const sizeKey = horizontal ? ('width' as const) : ('height' as const)
+
+  const sorted = [...items].sort((a, b) => a.rect[startKey] - b.rect[startKey])
+  const first = sorted[0]
+  const last = sorted[sorted.length - 1]
+  if (!first || !last) return
+
+  const spanStart = Math.min(...items.map(i => i.rect[startKey]))
+  const spanEnd = Math.max(...items.map(i => i.rect[endKey]))
+  const total = sorted.reduce((sum, item) => sum + item.rect[sizeKey], 0)
+  const gap = (spanEnd - spanStart - total) / (sorted.length - 1)
+
+  const write = (item: { kind: TargetKind; id: string; rect: Rect }, main: number): void => {
+    const cross = horizontal
+      ? (item.rect.top + item.rect.bottom) / 2
+      : (item.rect.left + item.rect.right) / 2
+    const cx = horizontal ? main : cross
+    const cy = horizontal ? cross : main
+    writeTargetPosition(draft, item, (cx / W) * 100, (cy / H) * 100)
+  }
+
+  if (gap >= 0) {
+    let cursor = spanStart
+    for (const item of sorted) {
+      write(item, cursor + item.rect[sizeKey] / 2)
+      cursor += item.rect[sizeKey] + gap
     }
   } else {
-    const sorted = [...items].sort((a, b) => a.rect.top - b.rect.top)
-    const first = sorted[0]
-    const last = sorted[sorted.length - 1]
-    if (!first || !last) return
-    const spanStart = Math.min(...items.map(i => i.rect.top))
-    const spanEnd = Math.max(...items.map(i => i.rect.bottom))
-    const total = sorted.reduce((sum, item) => sum + item.rect.height, 0)
-    const gap = (spanEnd - spanStart - total) / (sorted.length - 1)
-    if (gap >= 0) {
-      let cursor = spanStart
-      for (const item of sorted) {
-        const cx = (item.rect.left + item.rect.right) / 2
-        const cy = cursor + item.rect.height / 2
-        writeTargetPosition(draft, item, (cx / W) * 100, (cy / H) * 100)
-        cursor += item.rect.height + gap
-      }
-    } else {
-      const startCenter = spanStart + first.rect.height / 2
-      const endCenter = spanEnd - last.rect.height / 2
-      sorted.forEach((item, i) => {
-        const t = i / (sorted.length - 1)
-        const raw = startCenter + (endCenter - startCenter) * t
-        const cy = clamp(raw, spanStart + item.rect.height / 2, spanEnd - item.rect.height / 2)
-        const cx = (item.rect.left + item.rect.right) / 2
-        writeTargetPosition(draft, item, (cx / W) * 100, (cy / H) * 100)
-      })
-    }
+    const startCenter = spanStart + first.rect[sizeKey] / 2
+    const endCenter = spanEnd - last.rect[sizeKey] / 2
+    sorted.forEach((item, i) => {
+      const t = i / (sorted.length - 1)
+      const raw = startCenter + (endCenter - startCenter) * t
+      const main = clamp(
+        raw,
+        spanStart + item.rect[sizeKey] / 2,
+        spanEnd - item.rect[sizeKey] / 2
+      )
+      write(item, main)
+    })
   }
   applyLive()
   recordLayoutSnapshot()
@@ -1368,11 +1225,7 @@ export function applyAnchor(kind: TargetKind, id: string, anchor: Anchor): void 
     width = r.width
     height = r.height
   } else {
-    const el = container.querySelector<HTMLElement>(
-      kind === 'widget'
-        ? '.widget[data-instance-id="' + CSS.escape(id) + '"]'
-        : '.widget-group[data-group="' + CSS.escape(id) + '"]'
-    )
+    const el = kind === 'widget' ? widgetBox(id) : groupBox(id)
     if (!el) return
     const r = el.getBoundingClientRect()
     width = r.width
@@ -1396,22 +1249,7 @@ export function applyAnchor(kind: TargetKind, id: string, anchor: Anchor): void 
   announce('Aligned')
 }
 
-function anchorFromDataset(value: string | undefined): Anchor | null {
-  const anchors: Anchor[] = [
-    'top-left',
-    'top-center',
-    'top-right',
-    'middle-left',
-    'middle-center',
-    'middle-right',
-    'bottom-left',
-    'bottom-center',
-    'bottom-right'
-  ]
-  return anchors.find(a => a === value) ?? null
-}
-
-/* ---------- Bulk layout actions ---------- */
+/* ---------- Bulk layout actions ---------- *//* ---------- Bulk layout actions ---------- */
 
 function isGrouped(draft: Settings, inst: WidgetInstance): boolean {
   const name = inst.config?.group
@@ -1459,145 +1297,45 @@ function resetLayout(): void {
 
 /* ---------- Toolbar ---------- */
 
-function syncToolbarElement(toolbar: HTMLElement): void {
-  const snap = toolbar.querySelector<HTMLButtonElement>('.layout-toggle-snap')
-  if (snap) {
-    snap.setAttribute('aria-pressed', String(prefs.snap))
-    snap.classList.toggle('active', prefs.snap)
-  }
-  const gridToggle = toolbar.querySelector<HTMLButtonElement>('.layout-toggle-grid')
-  if (gridToggle) {
-    gridToggle.setAttribute('aria-pressed', String(prefs.showGrid))
-    gridToggle.classList.toggle('active', prefs.showGrid)
-  }
-  const gridSelect = toolbar.querySelector<HTMLSelectElement>('.layout-grid-select')
-  if (gridSelect) gridSelect.value = String(prefs.grid)
-  const undo = toolbar.querySelector<HTMLButtonElement>('.layout-undo')
-  if (undo) undo.disabled = historyIndex <= 0
-  const redo = toolbar.querySelector<HTMLButtonElement>('.layout-redo')
-  if (redo) redo.disabled = historyIndex >= history.length - 1
-  const count = selection.size
-  const countEl = toolbar.querySelector<HTMLElement>('.layout-selection-count')
-  if (countEl) countEl.textContent = count > 0 ? count + ' selected' : ''
-  for (const btn of toolbar.querySelectorAll<HTMLButtonElement>('[data-layout-align]')) {
-    btn.disabled = count < 2
-  }
-  for (const btn of toolbar.querySelectorAll<HTMLButtonElement>('[data-layout-distribute]')) {
-    btn.disabled = count < 3
+function toolbarState(): LayoutToolbarState {
+  return {
+    prefs,
+    canUndo: historyIndex > 0,
+    canRedo: historyIndex < history.length - 1,
+    selectionCount: selection.size
   }
 }
 
 export function syncToolbar(): void {
-  for (const toolbar of document.querySelectorAll<HTMLElement>('.layout-toolbar')) {
-    syncToolbarElement(toolbar)
-  }
-}
-
-function createToolbarButton(label: string, className: string, title?: string): HTMLButtonElement {
-  const btn = document.createElement('button')
-  btn.type = 'button'
-  btn.className = 'layout-tool-btn ' + className
-  btn.textContent = label
-  if (title) btn.title = title
-  return btn
+  syncLayoutToolbars(toolbarState())
 }
 
 export function createLayoutToolbar(): HTMLElement {
-  const toolbar = document.createElement('div')
-  toolbar.className = 'layout-toolbar'
-  toolbar.setAttribute('role', 'toolbar')
-  toolbar.setAttribute('aria-label', 'Layout tools')
-
-  const row1 = document.createElement('div')
-  row1.className = 'layout-toolbar-row'
-  const snap = createToolbarButton('Snap', 'layout-toggle-snap', 'Snap to guides and grid (hold Alt to bypass)')
-  snap.addEventListener('click', () => {
-    prefs = { ...prefs, snap: !prefs.snap }
-    savePrefs()
-    syncToolbar()
+  return createLayoutToolbarElement(toolbarState(), {
+    onToggleSnap: () => {
+      prefs = { ...prefs, snap: !prefs.snap }
+      saveLayoutPrefs(prefs)
+      syncToolbar()
+    },
+    onGridChange: (grid) => {
+      prefs = { ...prefs, grid: grid === 8 || grid === 32 ? grid : 16 }
+      saveLayoutPrefs(prefs)
+      updateGrid()
+      syncToolbar()
+    },
+    onToggleGrid: () => {
+      prefs = { ...prefs, showGrid: !prefs.showGrid }
+      saveLayoutPrefs(prefs)
+      updateGrid()
+      syncToolbar()
+    },
+    onUndo: undoLayout,
+    onRedo: redoLayout,
+    onTidy: tidyLayout,
+    onReset: resetLayout,
+    onAlign: alignSelection,
+    onDistribute: distributeSelection
   })
-  const gridLabel = document.createElement('label')
-  gridLabel.className = 'layout-grid-label'
-  gridLabel.textContent = 'Grid'
-  const gridSelect = document.createElement('select')
-  gridSelect.className = 'layout-grid-select'
-  for (const size of [8, 16, 32]) {
-    const opt = document.createElement('option')
-    opt.value = String(size)
-    opt.textContent = size + ' px'
-    gridSelect.append(opt)
-  }
-  gridSelect.addEventListener('change', () => {
-    const next = Number(gridSelect.value)
-    prefs = { ...prefs, grid: next === 8 || next === 32 ? next : 16 }
-    savePrefs()
-    updateGrid()
-    syncToolbar()
-  })
-  gridLabel.append(gridSelect)
-  const gridToggle = createToolbarButton('Show grid', 'layout-toggle-grid')
-  gridToggle.addEventListener('click', () => {
-    prefs = { ...prefs, showGrid: !prefs.showGrid }
-    savePrefs()
-    updateGrid()
-    syncToolbar()
-  })
-  row1.append(snap, gridLabel, gridToggle)
-
-  const row2 = document.createElement('div')
-  row2.className = 'layout-toolbar-row'
-  const undo = createToolbarButton('Undo', 'layout-undo', 'Undo layout change (Ctrl+Z)')
-  undo.addEventListener('click', undoLayout)
-  const redo = createToolbarButton('Redo', 'layout-redo', 'Redo layout change (Ctrl+Shift+Z)')
-  redo.addEventListener('click', redoLayout)
-  const tidy = createToolbarButton('Tidy up', 'layout-tidy', 'Return widgets to the centered auto stack')
-  tidy.addEventListener('click', tidyLayout)
-  const reset = createToolbarButton('Reset layout', 'layout-reset', 'Restore default positions and sizes')
-  reset.addEventListener('click', resetLayout)
-  row2.append(undo, redo, tidy, reset)
-
-  const row3 = document.createElement('div')
-  row3.className = 'layout-toolbar-row layout-align-row'
-  const heading = document.createElement('span')
-  heading.className = 'layout-toolbar-label'
-  heading.textContent = 'Align'
-  const count = document.createElement('span')
-  count.className = 'layout-selection-count'
-  row3.append(heading, count)
-
-  const aligns: { mode: AlignMode; label: string; title: string }[] = [
-    { mode: 'left', label: '⇤', title: 'Align left' },
-    { mode: 'center', label: '↔', title: 'Align horizontal centre' },
-    { mode: 'right', label: '⇥', title: 'Align right' },
-    { mode: 'top', label: '⤒', title: 'Align top' },
-    { mode: 'middle', label: '↕', title: 'Align vertical middle' },
-    { mode: 'bottom', label: '⤓', title: 'Align bottom' }
-  ]
-  for (const a of aligns) {
-    const btn = createToolbarButton(a.label, 'layout-align-btn', a.title)
-    btn.dataset.layoutAlign = a.mode
-    btn.setAttribute('aria-label', a.title)
-    btn.addEventListener('click', () => alignSelection(a.mode))
-    row3.append(btn)
-  }
-  for (const axis of ['x', 'y'] as const) {
-    const btn = createToolbarButton(axis === 'x' ? '⇹' : '⇳', 'layout-align-btn', 'Distribute ' + (axis === 'x' ? 'horizontally' : 'vertically'))
-    btn.dataset.layoutDistribute = axis
-    btn.setAttribute('aria-label', 'Distribute ' + (axis === 'x' ? 'horizontally' : 'vertically'))
-    btn.addEventListener('click', () => distributeSelection(axis))
-    row3.append(btn)
-  }
-
-  toolbar.append(row1, row2, row3)
-  syncToolbarElement(toolbar)
-  return toolbar
-}
-
-/* ---------- Anchors from panel grids ---------- */
-
-export function applyAnchorFromElement(el: HTMLElement, kind: TargetKind, id: string): void {
-  const anchor = anchorFromDataset(el.dataset.layoutAnchor)
-  if (anchor) applyAnchor(kind, id, anchor)
 }
 
 /* ---------- Public lifecycle ---------- */
@@ -1609,7 +1347,7 @@ export function startLayoutEdit(next: LayoutContext): void {
   history = [captureSnapshot()]
   historyIndex = 0
   lastRecordKey = ''
-  prefs = loadPrefs()
+  prefs = loadLayoutPrefs()
   activateOverlay()
   syncLayoutControls()
   syncToolbar()

@@ -4,6 +4,7 @@
  * @module backgroundPalette
  */
 
+import { parseCssColor } from './cssColor'
 import { loadImageBlob, loadVideoBlob } from './imageStore'
 import { getBackgroundSourceVersion } from './theme'
 import type { BackgroundConfig } from './types'
@@ -86,35 +87,6 @@ function hslToHex(h: number, s: number, l: number): string {
       .toString(16)
       .padStart(2, '0')
   return '#' + toHex(r) + toHex(g) + toHex(b)
-}
-
-/** Normalizes any CSS colour to RGB channels via a canvas context. */
-function parseCssColor(value: unknown): { r: number; g: number; b: number } | null {
-  if (typeof value !== 'string' || !value.trim()) return null
-  const canvas = document.createElement('canvas')
-  const ctx = canvas.getContext('2d')
-  if (!ctx) return null
-  ctx.fillStyle = '#000000'
-  ctx.fillStyle = value
-  const normalized = ctx.fillStyle
-  if (typeof normalized !== 'string') return null
-  if (normalized.startsWith('#')) {
-    const hex = normalized.slice(1)
-    if (hex.length === 6) {
-      const n = Number.parseInt(hex, 16)
-      if (Number.isFinite(n)) {
-        return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 }
-      }
-    }
-    return null
-  }
-  const m = normalized.match(/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/)
-  if (!m) return null
-  const r = Number(m[1])
-  const g = Number(m[2])
-  const b = Number(m[3])
-  if (![r, g, b].every(Number.isFinite)) return null
-  return { r, g, b }
 }
 
 /** Draws the centre square of a media source into a small sampling canvas. */

@@ -1,6 +1,7 @@
 import { loadSettings, parseSettings, saveSettings } from './storage'
 import { applyBackground, syncBackgroundPlayback } from './theme'
-import { applyGroupLayout, relayoutWidget, setWidgetGap } from './layout'
+import { applyGroupLayout, applyLayoutToDom, findWidgetInstance, relayoutWidget, setWidgetGap } from './layout'
+import { groupBox, widgetBox } from './dom'
 import { getWidget } from './registry'
 import { applyWidgetCSS } from './customCSS'
 import { renderSchemaForm } from './schemaForm'
@@ -91,9 +92,7 @@ function renderAppearance(): void {
 
 function applyAllWidgetStyles(): void {
   for (const instance of draft?.widgets || []) {
-    const box = document.querySelector<HTMLElement>(
-      '.widget[data-instance-id="' + CSS.escape(instance.instanceId) + '"]'
-    )
+    const box = widgetBox(instance.instanceId)
     if (box) applyWidgetStyle(box, draft?.widgetStyle, instance.config?.style)
   }
 }
@@ -104,19 +103,7 @@ const LAYOUT_KEYS = new Set(['group', 'positionX', 'positionY', 'width', 'height
  * Applies a draft layout change to the live page without persisting.
  */
 function previewLayoutAll(): void {
-  if (!draft) return
-  for (const instance of draft.widgets || []) {
-    const box = document.querySelector<HTMLElement>(
-      '.widget[data-instance-id="' + CSS.escape(instance.instanceId) + '"]'
-    )
-    if (box) relayoutWidget(box, instance.config)
-  }
-  for (const [name, g] of Object.entries(draft.groups || {})) {
-    const gc = document.querySelector<HTMLElement>(
-      '.widget-group[data-group="' + CSS.escape(name) + '"]'
-    )
-    if (gc) applyGroupLayout(gc, g)
-  }
+  if (draft) applyLayoutToDom(draft)
 }
 
 function previewDraft(
@@ -126,17 +113,13 @@ function previewDraft(
 ): void {
   if (!instance && groupName != null) {
     const groupConfig: GroupConfig | undefined = draft?.groups?.[groupName]
-    const gc = document.querySelector<HTMLElement>(
-      '.widget-group[data-group="' + CSS.escape(groupName) + '"]'
-    )
+    const gc = groupBox(groupName)
     if (gc) applyGroupLayout(gc, groupConfig)
     refreshLayoutEdit()
     return
   }
   if (!instance) return
-  const box = document.querySelector<HTMLElement>(
-    '.widget[data-instance-id="' + CSS.escape(instance.instanceId) + '"]'
-  )
+  const box = widgetBox(instance.instanceId)
   if (!box) return
   if (changedKey === 'customCSS') {
     applyWidgetCSS(instance.instanceId, instance.config?.customCSS)
@@ -150,11 +133,7 @@ function previewDraft(
   }
   if (changedKey === 'group') {
     const g = instance.config?.group
-    const gc = g
-      ? document.querySelector<HTMLElement>(
-          '.widget-group[data-group="' + CSS.escape(g) + '"]'
-        )
-      : null
+    const gc = g ? groupBox(g) : null
     const parent = gc || document.getElementById('widgets')
     if (parent) {
       parent.append(box)
@@ -183,15 +162,13 @@ function revertDraft(): void {
   void applyBackground(originalSettings.background)
   setWidgetGap(originalSettings.widgetGap ?? 32)
   for (const [name, g] of Object.entries(originalSettings.groups || {})) {
-    const gc = document.querySelector<HTMLElement>(
-      '.widget-group[data-group="' + CSS.escape(name) + '"]'
-    )
+    const gc = groupBox(name)
     if (gc) applyGroupLayout(gc, g)
   }
-  const instances = originalSettings.widgets || []
   for (const el of document.querySelectorAll<HTMLElement>('.widget[data-instance-id]')) {
     const box = el
-    const inst = instances.find(w => w.instanceId === box.dataset.instanceId)
+    const instanceId = box.dataset.instanceId
+    const inst = instanceId ? findWidgetInstance(originalSettings, instanceId) : undefined
     if (!inst) continue
     applyWidgetStyle(box, originalSettings.widgetStyle, inst.config?.style)
     const def = getWidget(inst.type)

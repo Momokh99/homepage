@@ -1,4 +1,5 @@
 import { isRecord } from '../core/config'
+import { faviconUrl, hostOf } from '../core/url'
 import type { RegisteredWidget, WidgetConfig } from '../core/types'
 
 export type SearchStyle = 'classic' | 'minimal' | 'glass' | 'inline'
@@ -79,14 +80,6 @@ function readSearchConfig(raw: WidgetConfig): SearchConfig {
   }
 }
 
-function hostOf(url: string): string {
-  try {
-    return new URL(url).hostname
-  } catch {
-    return ''
-  }
-}
-
 /**
  * Creates a favicon image with a letter-monogram fallback.
  */
@@ -100,7 +93,7 @@ function createEngineIcon(dest: { name?: string; url?: string }): HTMLElement {
 
   const img = document.createElement('img')
   img.className = 'engine-icon engine-icon-img'
-  img.src = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=32`
+  img.src = faviconUrl(host)
   img.alt = ''
   img.loading = 'lazy'
   img.addEventListener('error', () => {

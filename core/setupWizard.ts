@@ -1,128 +1,60 @@
 import { applyBackground, syncBackgroundPlayback } from './theme'
-import { renderSchemaForm } from './schemaForm'
 import { saveSettings } from './storage'
-import { getWidget } from './registry'
-import { isRecord } from './config'
-import { BOOKMARK_STYLES, BOOKMARK_SUGGESTIONS, BOOKMARK_DEFAULT_BOOKMARKS, renderBookmarksPreview } from '../widgets/bookmarks'
-import type { Bookmark } from '../widgets/bookmarks'
-import { SEARCH_STYLES, SEARCH_DEFAULT_DESTINATIONS, renderSearchPreview } from '../widgets/search'
-import type { SearchDestination } from '../widgets/search'
-import { CLOCK_STYLES, renderClockPreview } from '../widgets/clock'
-import { applyWidgetStyle, DEFAULT_WIDGET_STYLE, setWidgetStyleField } from './widgetStyle'
-import { renderWidgetColorPicker } from './colorPicker'
+import { applyWidgetStyle } from './widgetStyle'
 import { applyWidgetCSS } from './customCSS'
-import { applyGroupLayout, relayoutWidget, setWidgetGap } from './layout'
-import { createLayoutToolbar, isLayoutDragging, startLayoutEdit, stopLayoutEdit } from './layoutEdit'
-import { renderStylePresets } from './stylePresets'
+import { applyLayoutToDom, copyLayoutFields, findWidgetInstance, setWidgetGap } from './layout'
 import { renderBackgroundControls } from './backgroundControls'
 import { createPreviewResources } from './previewUrls'
-import type { BackgroundConfig, Settings, WidgetStyle } from './types'
+import {
+  WIDGET_DESCRIPTIONS,
+  WIDGET_LABELS,
+  WIDGET_STYLE_SECTIONS,
+  applySetupWidgetStyles,
+  createSetupStyleControls,
+  createSetupStyleState,
+  findSetupWidgetInstance,
+  selectedStyleSections,
+  type SetupSelection,
+  type WidgetSectionType
+} from './setupStyleControls'
+import { enterSetupFullscreen, type SetupFullscreenUiState } from './setupFullscreen'
+import { createSetupTabList, type SetupTabList } from './setupTabs'
+import type { Settings } from './types'
 
-type WidgetSectionType = 'clock' | 'search' | 'bookmarks'
-type WidgetStyleKey = 'clockStyle' | 'searchStyle' | 'bookmarksStyle'
-
-type WidgetStyleSection = {
-  type: WidgetSectionType
+type SetupStep = {
   title: string
-  key: WidgetStyleKey
-  presets: readonly { id: string; label: string }[]
-  innerClass?: string
-  renderPreview: (box: HTMLElement, preset: string) => void
-}
-
-/**
- * Widget type -> style field/preset descriptors used by the wizard's Style
- * step and finish persistence.
- */
-const WIDGET_STYLE_SECTIONS: readonly WidgetStyleSection[] = [
-  {
-    type: 'clock',
-    title: 'Clock style',
-    key: 'clockStyle',
-    presets: CLOCK_STYLES,
-    innerClass: 'clock-preview-clock',
-    renderPreview: renderClockPreview
-  },
-  {
-    type: 'search',
-    title: 'Search style',
-    key: 'searchStyle',
-    presets: SEARCH_STYLES,
-    renderPreview: renderSearchPreview
-  },
-  {
-    type: 'bookmarks',
-    title: 'Bookmarks style',
-    key: 'bookmarksStyle',
-    presets: BOOKMARK_STYLES,
-    renderPreview: renderBookmarksPreview
-  }
-]
-
-/**
- * Normalizes a URL for comparing a typed bookmark against a suggestion.
- */
-function comparableUrl(raw: unknown): string {
-  if (typeof raw !== 'string' || !raw.trim()) return ''
-  const trimmed = raw.trim()
-  const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(trimmed) ? trimmed : 'https://' + trimmed
-  try {
-    const url = new URL(withScheme)
-    url.hash = ''
-    return url.href.replace(/\/$/, '')
-  } catch {
-    return ''
-  }
-}
-
-function parseBookmarkList(raw: unknown): Bookmark[] {
-  if (!Array.isArray(raw)) return []
-  const bookmarks: Bookmark[] = []
-  for (const item of raw) {
-    if (!isRecord(item)) continue
-    bookmarks.push({
-      name: typeof item.name === 'string' ? item.name : '',
-      url: typeof item.url === 'string' ? item.url : ''
-    })
-  }
-  return bookmarks
-}
-
-function parseDestinations(raw: unknown): SearchDestination[] {
-  if (!Array.isArray(raw)) return []
-  const destinations: SearchDestination[] = []
-  for (const item of raw) {
-    if (!isRecord(item)) continue
-    destinations.push({
-      name: typeof item.name === 'string' ? item.name : '',
-      url: typeof item.url === 'string' ? item.url : '',
-      enabled: item.enabled === true
-    })
-  }
-  return destinations
+  wide?: boolean
+  fullscreen?: boolean
+  action?: string
+  render: (body: HTMLElement) => void
 }
 
 export function mountSetupWizard(settings: Settings): void {
-  let draftWidgetStyle: WidgetStyle = { ...(settings.widgetStyle || {}) }
-  const draftLocalStyles: Record<string, WidgetStyle> = {}
-  for (const inst of settings.widgets || []) {
-    draftLocalStyles[inst.instanceId] = { ...(inst.config?.style || {}) }
+  const styleState = createSetupStyleState(settings)
+  const styleControls = createSetupStyleControls(settings, styleState)
+
+  const findInstance = (type: WidgetSectionType) =>
+    findSetupWidgetInstance(settings, type)
+
+  const draftSelection: SetupSelection = {
+    clock: !!findInstance('clock'),
+    search: !!findInstance('search'),
+    bookmarks: !!findInstance('bookmarks')
   }
-  const draftStyles: Record<WidgetSectionType, string> = {
-    clock: 'classic',
-    search: 'classic',
-    bookmarks: 'classic'
+
+  function selectedSections() {
+    return selectedStyleSections(draftSelection, settings)
   }
-  for (const section of WIDGET_STYLE_SECTIONS) {
-    const inst = (settings.widgets || []).find(w => w.type === section.type)
-    const value = inst?.config?.[section.key]
-    draftStyles[section.type] = typeof value === 'string' ? value : 'classic'
+
+  function isSelectedType(type: string): boolean {
+    if (type === 'clock' || type === 'search' || type === 'bookmarks') {
+      return draftSelection[type]
+    }
+    return true
   }
-  let draftGap = typeof settings.widgetGap === 'number' ? settings.widgetGap : 32
 
   // Layout-only clone of the saved settings. The layout editor mutates this
   // draft; Finish copies the layout keys back, Skip discards them.
-  const LAYOUT_KEYS = ['positionX', 'positionY', 'width', 'height'] as const
   const draftLayout: Settings = {
     ...settings,
     widgets: (settings.widgets || []).map(inst => ({
@@ -134,106 +66,41 @@ export function mountSetupWizard(settings: Settings): void {
     )
   }
 
-  /** Applies layout fields from a settings-shaped source to the live DOM. */
-  function applyLayoutFrom(source: Settings): void {
-    for (const inst of source.widgets || []) {
-      const box = document.querySelector<HTMLElement>(
-        '.widget[data-instance-id="' + CSS.escape(inst.instanceId) + '"]'
-      )
-      if (box) relayoutWidget(box, inst.config)
-    }
-    for (const [name, group] of Object.entries(source.groups || {})) {
-      const box = document.querySelector<HTMLElement>(
-        '.widget-group[data-group="' + CSS.escape(name) + '"]'
-      )
-      if (box) applyGroupLayout(box, group)
-    }
-  }
-
   function applyDraftLayout(): void {
-    applyLayoutFrom(draftLayout)
+    applyLayoutToDom(draftLayout)
   }
 
   function commitDraftLayout(): void {
-    for (const draftInst of draftLayout.widgets || []) {
-      const inst = (settings.widgets || []).find(w => w.instanceId === draftInst.instanceId)
-      if (!inst) continue
-      inst.config ??= {}
-      for (const key of LAYOUT_KEYS) {
-        const value = draftInst.config?.[key]
-        if (typeof value === 'number' && Number.isFinite(value)) inst.config[key] = value
-        else delete inst.config[key]
-      }
-    }
-    for (const [name, draftGroup] of Object.entries(draftLayout.groups || {})) {
-      const group = settings.groups?.[name]
-      if (!group) continue
-      for (const key of ['positionX', 'positionY'] as const) {
-        const value = draftGroup[key]
-        if (typeof value === 'number' && Number.isFinite(value)) group[key] = value
-        else delete group[key]
-      }
-    }
-  }
-
-  const draftCustomCSS: Record<string, string> = {}
-  for (const inst of settings.widgets || []) {
-    draftCustomCSS[inst.instanceId] = typeof inst.config?.customCSS === 'string' ? inst.config.customCSS : ''
+    copyLayoutFields(settings, draftLayout)
   }
 
   const previews = createPreviewResources()
 
-  /**
-   * Applies global widget style and re-renders preset-styled widgets using
-   * either the wizard drafts or the saved settings.
-   */
-  function applyWidgetStyles(useDrafts: boolean): void {
-    for (const inst of settings.widgets || []) {
-      const box = document.querySelector(
-        '.widget[data-instance-id="' + CSS.escape(inst.instanceId) + '"]'
-      )
-      if (!(box instanceof HTMLElement)) continue
-      applyWidgetStyle(
-        box,
-        useDrafts ? draftWidgetStyle : settings.widgetStyle,
-        useDrafts ? draftLocalStyles[inst.instanceId] : inst.config?.style
-      )
-      const section = WIDGET_STYLE_SECTIONS.find(s => s.type === inst.type)
-      const def = getWidget(inst.type)
-      if (!section || !def) continue
-      const rawValue = inst.config?.[section.key]
-      const value = useDrafts
-        ? draftStyles[section.type]
-        : typeof rawValue === 'string' ? rawValue : 'classic'
-      box.replaceChildren()
-      def.render(box, { ...(inst.config || {}), [section.key]: value })
-    }
+  function draftSnapshot(): string {
+    return JSON.stringify({
+      background: styleState.background,
+      widgetStyle: styleState.widgetStyle,
+      widgetGap: styleState.gap,
+      styles: styleState.styles,
+      customCSS: styleState.customCSS,
+      localStyles: styleState.localStyles,
+      bookmarks: styleState.bookmarks,
+      engines: styleState.engines,
+      selection: draftSelection,
+      layout: {
+        widgets: (draftLayout.widgets || []).map(inst => ({
+          instanceId: inst.instanceId,
+          positionX: inst.config?.positionX,
+          positionY: inst.config?.positionY,
+          width: inst.config?.width,
+          height: inst.config?.height
+        })),
+        groups: draftLayout.groups || {}
+      }
+    })
   }
 
-  const draftBackground: BackgroundConfig = {
-    type: 'color',
-    value: 'hsl(220 15% 15%)',
-    blur: 0,
-    dim: 0,
-    ...(settings.background || {})
-  }
-
-  const bookmarkInst = (settings.widgets || []).find(w => w.type === 'bookmarks')
-  const searchInst = (settings.widgets || []).find(w => w.type === 'search')
-
-  const draftBookmarks: Bookmark[] = (() => {
-    const raw = bookmarkInst?.config?.bookmarks
-    if (Array.isArray(raw)) return parseBookmarkList(raw)
-    return BOOKMARK_DEFAULT_BOOKMARKS.map(b => ({ ...b }))
-  })()
-
-  const draftEngines: SearchDestination[] = (() => {
-    const raw = searchInst?.config?.destinations
-    if (Array.isArray(raw)) {
-      return parseDestinations(raw).map(d => ({ ...d, enabled: !!d.enabled }))
-    }
-    return SEARCH_DEFAULT_DESTINATIONS.map(d => ({ ...d }))
-  })()
+  const initialDraftSnapshot = draftSnapshot()
 
   const overlay = document.createElement('div')
   overlay.className = 'setup-overlay'
@@ -271,7 +138,7 @@ export function mountSetupWizard(settings: Settings): void {
 
   const skipBtn = document.createElement('button')
   skipBtn.className = 'setup-btn setup-btn-ghost'
-  skipBtn.textContent = 'Skip'
+  skipBtn.textContent = 'Skip without saving'
 
   const nextBtn = document.createElement('button')
   nextBtn.className = 'setup-btn setup-btn-primary'
@@ -283,568 +150,259 @@ export function mountSetupWizard(settings: Settings): void {
   document.body.append(overlay)
   syncBackgroundPlayback()
 
-  let closePicker: (() => void) | null = null
-
-  /**
-   * Opens a nested picker dialog over the wizard modal. Changes apply live;
-   * Done, ✕, backdrop click and Escape all close it.
-   */
-  function openPicker(
-    title: string,
-    renderContent: (content: HTMLElement) => void,
-    onClose?: () => void
-  ): void {
-    closePicker?.()
-    const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
-
-    const pickerOverlay = document.createElement('div')
-    pickerOverlay.className = 'setup-picker-overlay'
-
-    const pickerModal = document.createElement('div')
-    pickerModal.className = 'setup-picker-modal'
-    pickerModal.setAttribute('role', 'dialog')
-    pickerModal.setAttribute('aria-modal', 'true')
-    pickerModal.setAttribute('aria-labelledby', 'setup-picker-title')
-
-    const pickerHeader = document.createElement('div')
-    pickerHeader.className = 'setup-picker-header'
-    const pickerTitle = document.createElement('h3')
-    pickerTitle.className = 'setup-picker-title'
-    pickerTitle.id = 'setup-picker-title'
-    pickerTitle.textContent = title
-    const closeX = document.createElement('button')
-    closeX.type = 'button'
-    closeX.className = 'setup-picker-close'
-    closeX.textContent = '✕'
-    closeX.setAttribute('aria-label', 'Close')
-    pickerHeader.append(pickerTitle, closeX)
-
-    const pickerBody = document.createElement('div')
-    pickerBody.className = 'setup-picker-body'
-
-    const pickerFooter = document.createElement('div')
-    pickerFooter.className = 'setup-picker-footer'
-    const doneBtn = document.createElement('button')
-    doneBtn.type = 'button'
-    doneBtn.className = 'setup-btn setup-btn-primary'
-    doneBtn.textContent = 'Done'
-    pickerFooter.append(doneBtn)
-
-    pickerModal.append(pickerHeader, pickerBody, pickerFooter)
-    pickerOverlay.append(pickerModal)
-    overlay.append(pickerOverlay)
-
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') close()
-    }
-    function close(): void {
-      pickerOverlay.remove()
-      document.removeEventListener('keydown', onKeyDown)
-      closePicker = null
-      onClose?.()
-      trigger?.focus({ preventScroll: true })
-    }
-    closePicker = close
-    closeX.addEventListener('click', close)
-    doneBtn.addEventListener('click', close)
-    pickerOverlay.addEventListener('click', (event) => {
-      if (event.target === pickerOverlay) close()
-    })
-    document.addEventListener('keydown', onKeyDown)
-    renderContent(pickerBody)
-    pickerTitle.focus({ preventScroll: true })
+  let current = 0
+  let saving = false
+  let activeConfigureTab: WidgetSectionType | null = null
+  let exitFullscreenPreview: (() => void) | null = null
+  const fullscreenUi: SetupFullscreenUiState = {
+    activeStyleTab: 'clock',
+    layoutCollapsed: false
   }
 
-  let exitFullscreenPreview: (() => void) | null = null
+  function exitCurrentFullscreen(): void {
+    const exit = exitFullscreenPreview
+    exitFullscreenPreview = null
+    exit?.()
+  }
 
   /** Shows the real homepage full screen with the draft background and layout editor. */
   function enterFullscreenPreview(): void {
-    exitFullscreenPreview?.()
-    const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
-
-    const exitBtn = document.createElement('button')
-    exitBtn.type = 'button'
-    exitBtn.className = 'setup-preview-exit'
-    exitBtn.textContent = '← Back to wizard (Esc)'
-
-    const layoutHost = document.createElement('div')
-    layoutHost.className = 'setup-layout-toolbar'
-    const hint = document.createElement('div')
-    hint.className = 'setup-layout-hint'
-    hint.textContent = 'Drag handles to move · corner handles resize · Shift locks aspect · Alt bypasses snapping'
-    layoutHost.append(hint, createLayoutToolbar())
-
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return
-      // An active drag/resize consumes the first Escape in the layout editor.
-      if (isLayoutDragging()) return
-      event.preventDefault()
-      exit()
-    }
-    function exit(): void {
-      exitBtn.remove()
-      layoutHost.remove()
-      document.removeEventListener('keydown', onKeyDown)
-      document.body.classList.remove('setup-fullscreen-preview')
-      stopLayoutEdit()
-      document.body.append(overlay)
-      exitFullscreenPreview = null
-      syncBackgroundPlayback()
-      trigger?.focus({ preventScroll: true })
-    }
-    exitFullscreenPreview = exit
-
-    document.body.classList.add('setup-fullscreen-preview')
-    overlay.remove()
-    document.body.append(exitBtn, layoutHost)
-    exitBtn.addEventListener('click', exit)
-    document.addEventListener('keydown', onKeyDown)
-    applyDraftLayout()
-    startLayoutEdit({ getDraft: () => draftLayout, preview: applyDraftLayout })
-    void applyBackground(draftBackground)
-    syncBackgroundPlayback()
-    exitBtn.focus({ preventScroll: true })
+    exitCurrentFullscreen()
+    exitFullscreenPreview = enterSetupFullscreen({
+      settings,
+      draftLayout,
+      selection: draftSelection,
+      stepIndex: current,
+      stepCount: steps.length,
+      overlay,
+      styleState,
+      styleControls,
+      ui: fullscreenUi,
+      isSaving: () => saving,
+      setSaving: (value) => {
+        saving = value
+      },
+      applyDraftLayout,
+      onBack: () => {
+        if (current <= 0) return
+        current--
+        renderStep()
+      },
+      onFinish: finish,
+      onSkip: button => runSkip(button)
+    })
   }
 
-  const steps: { title: string; wide?: boolean; render: (body: HTMLElement) => void }[] = [
+  const steps: SetupStep[] = [
     {
       title: 'Welcome',
+      action: 'Choose widgets',
       render(b) {
         const p = document.createElement('p')
-        p.textContent = 'This is your new homepage. Set a background, pick a style, add a few bookmarks, and choose your search engines — you can change everything later in the settings panel.'
+        p.textContent = 'This is your new homepage. Pick the widgets you want, make them yours, then arrange everything in a full-screen live editor. You can change it all later in Settings.'
         b.append(p)
+
+        const list = document.createElement('ol')
+        list.className = 'setup-welcome-steps'
+        const items = [
+          { title: 'Choose your widgets', text: 'Keep the clock, search or bookmarks — turn off what you do not need.' },
+          { title: 'Make them yours', text: 'Pick styles, colours, search engines and bookmarks.' },
+          { title: 'Arrange in full screen', text: 'Move and resize everything on your live homepage, then finish.' }
+        ]
+        for (const item of items) {
+          const li = document.createElement('li')
+          const strong = document.createElement('strong')
+          strong.textContent = item.title
+          const span = document.createElement('span')
+          span.textContent = item.text
+          li.append(strong, span)
+          list.append(li)
+        }
+        b.append(list)
       }
     },
     {
-      title: 'Background',
+      title: 'Choose widgets',
+      wide: true,
+      action: 'Customize widgets',
       render(b) {
-        renderBackgroundControls(b, draftBackground, {
+        const p = document.createElement('p')
+        p.textContent = 'Pick what you want on your homepage. All three are on by default — you can add or remove widgets later in Settings.'
+        b.append(p)
+
+        const note = document.createElement('div')
+        note.className = 'setup-widget-note'
+        note.setAttribute('aria-live', 'polite')
+        note.hidden = true
+        note.textContent = 'Keep at least one widget to continue.'
+        b.append(note)
+
+        const selectedCount = (): number =>
+          WIDGET_STYLE_SECTIONS.filter(section => draftSelection[section.type]).length
+
+        const grid = document.createElement('div')
+        grid.className = 'setup-widget-picker'
+        for (const section of WIDGET_STYLE_SECTIONS) {
+          const inst = findInstance(section.type)
+          if (!inst) continue
+          const card = document.createElement('button')
+          card.type = 'button'
+          card.className = 'setup-widget-option' + (draftSelection[section.type] ? ' active' : '')
+          card.dataset.widgetType = section.type
+          card.setAttribute('aria-pressed', String(draftSelection[section.type]))
+
+          const thumb = document.createElement('div')
+          thumb.className = 'setup-widget-option-thumb'
+          applyWidgetStyle(thumb, styleState.widgetStyle, styleState.localStyles[inst.instanceId])
+          const sample = document.createElement('div')
+          sample.className = section.innerClass || 'setup-preview-inner'
+          section.renderPreview(sample, styleState.styles[section.type])
+          thumb.append(sample)
+
+          const text = document.createElement('div')
+          text.className = 'setup-widget-option-text'
+          const titleRow = document.createElement('div')
+          titleRow.className = 'setup-widget-option-title-row'
+          const name = document.createElement('span')
+          name.className = 'setup-widget-option-title'
+          name.textContent = WIDGET_LABELS[section.type]
+          const check = document.createElement('span')
+          check.className = 'setup-widget-option-check'
+          check.textContent = '✓'
+          check.setAttribute('aria-hidden', 'true')
+          titleRow.append(name, check)
+          const desc = document.createElement('span')
+          desc.className = 'setup-widget-option-desc'
+          desc.textContent = WIDGET_DESCRIPTIONS[section.type]
+          text.append(titleRow, desc)
+
+          card.append(thumb, text)
+          card.addEventListener('click', () => {
+            const selected = draftSelection[section.type]
+            if (selected && selectedCount() === 1) {
+              note.hidden = false
+              return
+            }
+            draftSelection[section.type] = !selected
+            card.classList.toggle('active', !selected)
+            card.setAttribute('aria-pressed', String(!selected))
+            note.hidden = true
+          })
+          grid.append(card)
+        }
+        b.append(grid)
+      }
+    },
+    {
+      title: 'Customize widgets',
+      wide: true,
+      action: 'Background & theme',
+      render(b) {
+        const sections = selectedSections()
+        const p = document.createElement('p')
+        p.textContent = 'Tune the widgets you chose. Changes preview on your homepage, and you can change any of these later in Settings.'
+        b.append(p)
+
+        if (!sections.length) {
+          const empty = document.createElement('p')
+          empty.textContent = 'No widgets selected. Go back and choose at least one widget.'
+          b.append(empty)
+          return
+        }
+
+        const tabs = document.createElement('div')
+        tabs.className = 'setup-config-tabs'
+        tabs.setAttribute('aria-label', 'Widgets to customize')
+
+        const pane = document.createElement('div')
+        pane.className = 'setup-config-pane'
+
+        let tabList: SetupTabList | null = null
+        const renderPane = (): void => {
+          const active = sections.find(section => section.type === activeConfigureTab) ?? sections[0]
+          if (!active) return
+          activeConfigureTab = active.type
+          tabList?.sync(active.type)
+          pane.replaceChildren()
+          styleControls.renderWidgetConfigPane(active, pane)
+        }
+
+        if (!sections.some(section => section.type === activeConfigureTab)) {
+          activeConfigureTab = sections[0]?.type ?? null
+        }
+
+        tabList = createSetupTabList({
+          container: tabs,
+          panel: pane,
+          items: sections.map(section => ({
+            id: section.type,
+            label: WIDGET_LABELS[section.type]
+          })),
+          tabClassName: 'setup-config-tab',
+          idPrefix: 'setup-config-tab',
+          panelId: 'setup-config-pane',
+          dataKey: 'configTab',
+          onActivate: (id) => {
+            const section = sections.find(entry => entry.type === id)
+            if (!section) return
+            activeConfigureTab = section.type
+            renderPane()
+          }
+        })
+
+        b.append(tabs, pane)
+        renderPane()
+      }
+    },
+    {
+      title: 'Background & theme',
+      wide: true,
+      action: 'Open full screen editor',
+      render(b) {
+        const p = document.createElement('p')
+        p.textContent = 'Choose the backdrop and how widgets look overall. Next you can arrange and fine-tune everything on the live homepage in full screen.'
+        b.append(p)
+
+        const grid = document.createElement('div')
+        grid.className = 'setup-theme-grid'
+
+        const bgCol = document.createElement('div')
+        bgCol.className = 'setup-theme-section'
+        const bgTitle = document.createElement('div')
+        bgTitle.className = 'setup-subhead'
+        bgTitle.textContent = 'Background'
+        bgCol.append(bgTitle)
+        renderBackgroundControls(bgCol, styleState.background, {
           previews,
-          apply: () => applyBackground(draftBackground),
+          apply: () => applyBackground(styleState.background),
           rerender: renderStep,
           allowRemoveVideo: true,
           quickPick: true
         })
-      }
-    },
-    {
-      title: 'Style',
-      wide: true,
-      render(b) {
-        const p = document.createElement('p')
-        p.textContent = 'Open a widget to choose its style and custom CSS. Drag and resize widgets in the full screen preview — you can fine-tune later in Settings.'
-        b.append(p)
 
-        const cardsGrid = document.createElement('div')
-        cardsGrid.className = 'setup-style-hub'
-        b.append(cardsGrid)
+        const styleCol = document.createElement('div')
+        styleCol.className = 'setup-theme-section'
+        styleControls.renderGlobalStyleControls(styleCol)
 
-        const previewCard = document.createElement('div')
-        previewCard.className = 'setup-all-preview'
-        const previewHeader = document.createElement('div')
-        previewHeader.className = 'setup-all-preview-header'
-        const previewLabel = document.createElement('div')
-        previewLabel.className = 'setup-subhead'
-        previewLabel.textContent = 'Your homepage'
-        const fullscreenBtn = document.createElement('button')
-        fullscreenBtn.type = 'button'
-        fullscreenBtn.className = 'setup-fullscreen-btn'
-        fullscreenBtn.textContent = '⛶ Full screen & position widgets'
-        fullscreenBtn.addEventListener('click', () => {
-          if (exitFullscreenPreview) exitFullscreenPreview()
-          else enterFullscreenPreview()
-        })
-        previewHeader.append(previewLabel, fullscreenBtn)
-        const previewStage = document.createElement('div')
-        previewStage.className = 'setup-all-preview-stage'
-        previewCard.append(previewHeader, previewStage)
-        b.append(previewCard)
-
-        function refreshPreview(): void {
-          previewStage.replaceChildren()
-          previewStage.style.gap = Math.round(draftGap / 2) + 'px'
-          previewStage.style.background =
-            draftBackground.type === 'color' && draftBackground.value ? draftBackground.value : ''
-          for (const section of WIDGET_STYLE_SECTIONS) {
-            const inst = (settings.widgets || []).find(w => w.type === section.type)
-            if (!inst) continue
-            const box = document.createElement('div')
-            box.className = 'widget setup-preview-widget'
-            box.dataset.type = section.type
-            box.dataset.instanceId = inst.instanceId
-            applyWidgetStyle(box, draftWidgetStyle, draftLocalStyles[inst.instanceId])
-            const sample = document.createElement('div')
-            sample.className = section.innerClass || 'setup-preview-inner'
-            section.renderPreview(sample, draftStyles[section.type])
-            box.append(sample)
-            previewStage.append(box)
-          }
-        }
-
-        function refreshCards(): void {
-          cardsGrid.replaceChildren()
-          const addCard = (
-            title: string,
-            summary: string,
-            section: WidgetStyleSection | null,
-            open: () => void,
-            color?: string
-          ): void => {
-            const card = document.createElement('button')
-            card.type = 'button'
-            card.className = 'setup-style-card'
-            const thumb = document.createElement('div')
-            thumb.className = 'setup-style-card-thumb'
-            const inst = section
-              ? (settings.widgets || []).find(w => w.type === section.type)
-              : undefined
-            if (section) {
-              applyWidgetStyle(thumb, draftWidgetStyle, draftLocalStyles[inst?.instanceId ?? ''])
-              const sample = document.createElement('div')
-              sample.className = section.innerClass || 'setup-preview-inner'
-              section.renderPreview(sample, draftStyles[section.type])
-              thumb.append(sample)
-            } else {
-              const sample = document.createElement('div')
-              sample.className = 'setup-style-card-glyph'
-              sample.textContent = 'Aa'
-              thumb.append(sample)
-            }
-            const text = document.createElement('div')
-            text.className = 'setup-style-card-text'
-            const titleRow = document.createElement('div')
-            titleRow.className = 'setup-style-card-title-row'
-            const cardTitle = document.createElement('span')
-            cardTitle.className = 'setup-style-card-title'
-            cardTitle.textContent = title
-            titleRow.append(cardTitle)
-            if (color) {
-              const dot = document.createElement('span')
-              dot.className = 'setup-style-card-color'
-              dot.style.background = color
-              dot.title = 'Widget color'
-              titleRow.append(dot)
-            }
-            const cardSub = document.createElement('span')
-            cardSub.className = 'setup-style-card-sub'
-            cardSub.textContent = summary
-            text.append(titleRow, cardSub)
-            const arrow = document.createElement('span')
-            arrow.className = 'setup-style-card-arrow'
-            arrow.textContent = '›'
-            card.append(thumb, text, arrow)
-            card.addEventListener('click', open)
-            cardsGrid.append(card)
-          }
-
-          for (const section of WIDGET_STYLE_SECTIONS) {
-            const preset = section.presets.find(item => item.id === draftStyles[section.type])
-            const inst = (settings.widgets || []).find(w => w.type === section.type)
-            addCard(
-              section.title,
-              preset?.label ?? draftStyles[section.type],
-              section,
-              () => openWidgetPicker(section),
-              draftLocalStyles[inst?.instanceId ?? '']?.color || draftWidgetStyle.color
-            )
-          }
-          addCard(
-            'Widget style & layout',
-            'Typography + spacing',
-            null,
-            openGlobalPicker,
-            draftWidgetStyle.color
-          )
-        }
-
-        function renderStylePickerTiles(section: WidgetStyleSection, content: HTMLElement): void {
-          const presetGrid = document.createElement('div')
-          presetGrid.className = 'setup-clock-grid setup-preset-grid'
-          for (const preset of section.presets) {
-            const tile = document.createElement('button')
-            tile.type = 'button'
-            tile.className =
-              'setup-clock-tile setup-preset-tile' +
-              (preset.id === draftStyles[section.type] ? ' active' : '')
-
-            const preview = document.createElement('div')
-            preview.className = 'clock-preview setup-preview'
-            const sample = document.createElement('div')
-            sample.className = section.innerClass || 'setup-preview-inner'
-            section.renderPreview(sample, preset.id)
-            preview.append(sample)
-
-            const label = document.createElement('span')
-            label.className = 'setup-clock-tile-label'
-            label.textContent = preset.label
-
-            tile.append(preview, label)
-            tile.addEventListener('click', () => {
-              draftStyles[section.type] = preset.id
-              for (const other of presetGrid.querySelectorAll<HTMLButtonElement>('.setup-preset-tile')) {
-                other.classList.toggle('active', other === tile)
-              }
-              applyWidgetStyles(true)
-              refreshPreview()
-              refreshCards()
-            })
-            presetGrid.append(tile)
-          }
-          content.append(presetGrid)
-        }
-
-        function renderCssEditor(section: WidgetStyleSection, content: HTMLElement): void {
-          const inst = (settings.widgets || []).find(w => w.type === section.type)
-          if (!inst) return
-
-          const toggle = document.createElement('button')
-          toggle.type = 'button'
-          toggle.className = 'setup-css-toggle'
-          toggle.setAttribute('aria-expanded', 'false')
-          const toggleLabel = document.createElement('span')
-          toggleLabel.textContent = 'Advanced · Custom CSS'
-          const badge = document.createElement('span')
-          badge.className = 'setup-css-badge'
-          badge.textContent = 'Active'
-          badge.hidden = !(draftCustomCSS[inst.instanceId] ?? '').trim()
-          const chevron = document.createElement('span')
-          chevron.className = 'setup-css-toggle-chevron'
-          chevron.textContent = '▾'
-          toggle.append(toggleLabel, badge, chevron)
-
-          const editor = document.createElement('div')
-          editor.className = 'setup-css-editor'
-          editor.hidden = true
-          const hint = document.createElement('div')
-          hint.className = 'appearance-hint'
-          hint.textContent = 'Rules are scoped to this widget and preview live.'
-          editor.append(hint)
-          editor.append(renderSchemaForm(
-            [{ key: 'customCSS', label: 'Custom CSS', type: 'textarea', rows: 6, placeholder: '.bookmark-tile { background: ... }' }],
-            { customCSS: draftCustomCSS[inst.instanceId] ?? '' },
-            (_key, val) => {
-              const css = typeof val === 'string' ? val : ''
-              draftCustomCSS[inst.instanceId] = css
-              applyWidgetCSS(inst.instanceId, css)
-              badge.hidden = !css.trim()
-            }
-          ))
-
-          toggle.addEventListener('click', () => {
-            const open = editor.hidden === true
-            editor.hidden = !open
-            toggle.classList.toggle('active', open)
-            toggle.setAttribute('aria-expanded', String(open))
-          })
-
-          content.append(toggle, editor)
-        }
-
-        function openWidgetPicker(section: WidgetStyleSection): void {
-          openPicker(section.title, (content) => {
-            renderStylePickerTiles(section, content)
-            const inst = (settings.widgets || []).find(w => w.type === section.type)
-            if (inst) {
-              const localStyle = draftLocalStyles[inst.instanceId] ?? {}
-              const colorTitle = document.createElement('div')
-              colorTitle.className = 'setup-subhead'
-              colorTitle.textContent = 'Widget color (this widget)'
-              content.append(colorTitle)
-              content.append(renderWidgetColorPicker(
-                localStyle.color,
-                {
-                  background: draftBackground,
-                  fallback: draftWidgetStyle.color ?? DEFAULT_WIDGET_STYLE.color ?? '#d9d9d9',
-                  onChange: (color) => {
-                    if (color === undefined) delete localStyle.color
-                    else setWidgetStyleField(localStyle, 'color', color)
-                    draftLocalStyles[inst.instanceId] = localStyle
-                    applyWidgetStyles(true)
-                    refreshPreview()
-                    refreshCards()
-                  }
-                }
-              ))
-            }
-            renderCssEditor(section, content)
-          }, refreshPreview)
-        }
-
-        function openGlobalPicker(): void {
-          openPicker('Widget style & layout', (content) => {
-            const styleTitle = document.createElement('div')
-            styleTitle.className = 'setup-subhead'
-            styleTitle.textContent = 'Widget style'
-            content.append(styleTitle)
-            const colorMount = document.createElement('div')
-            const renderGlobalColor = (): void => {
-              colorMount.replaceChildren(renderWidgetColorPicker(
-                draftWidgetStyle.color,
-                {
-                  background: draftBackground,
-                  fallback: DEFAULT_WIDGET_STYLE.color ?? '#d9d9d9',
-                  onChange: (color) => {
-                    if (color === undefined) delete draftWidgetStyle.color
-                    else setWidgetStyleField(draftWidgetStyle, 'color', color)
-                    applyWidgetStyles(true)
-                    refreshPreview()
-                    refreshCards()
-                  }
-                }
-              ))
-            }
-
-            content.append(renderStylePresets(draftWidgetStyle, (style) => {
-              const color = draftWidgetStyle.color
-              draftWidgetStyle = { ...style }
-              if (color !== undefined) draftWidgetStyle.color = color
-              applyWidgetStyles(true)
-              renderGlobalColor()
-              refreshPreview()
-              refreshCards()
-            }))
-
-            const colorTitle = document.createElement('div')
-            colorTitle.className = 'setup-subhead'
-            colorTitle.textContent = 'Widget color (all widgets)'
-            content.append(colorTitle, colorMount)
-            renderGlobalColor()
-
-            const gapTitle = document.createElement('div')
-            gapTitle.className = 'setup-subhead'
-            gapTitle.textContent = 'Layout'
-            content.append(gapTitle)
-            content.append(renderSchemaForm(
-              [{ key: 'widgetGap', label: 'Widget gap (px)', type: 'range', min: 0, max: 160, step: 4 }],
-              { widgetGap: draftGap },
-              (_key, val) => {
-                draftGap = Number(val)
-                setWidgetGap(draftGap)
-                refreshPreview()
-              }
-            ))
-          }, refreshPreview)
-        }
-
-        refreshPreview()
-        refreshCards()
-      }
-    },
-    {
-      title: 'Bookmarks',
-      wide: true,
-      render(b) {
-        const p = document.createElement('p')
-        p.textContent = 'Pick a few starting links, or add your own. You can change these any time in Settings → Widgets.'
-        b.append(p)
-
-        const suggestionsTitle = document.createElement('div')
-        suggestionsTitle.className = 'setup-subhead'
-        suggestionsTitle.textContent = 'Suggestions'
-        b.append(suggestionsTitle)
-
-        const checks: { url: string; cb: HTMLInputElement }[] = []
-
-        const has = (url: unknown): boolean => {
-          const key = comparableUrl(url)
-          return !!key && draftBookmarks.some(bm => comparableUrl(bm.url) === key)
-        }
-        const add = (s: { name: string; url: string }): void => {
-          if (!has(s.url)) draftBookmarks.push({ name: s.name, url: s.url })
-        }
-        const remove = (url: unknown): void => {
-          const key = comparableUrl(url)
-          const idx = draftBookmarks.findIndex(bm => comparableUrl(bm.url) === key)
-          if (idx !== -1) draftBookmarks.splice(idx, 1)
-        }
-
-        const listMount = document.createElement('div')
-
-        const syncChecks = (): void => {
-          for (const { url, cb } of checks) cb.checked = has(url)
-        }
-
-        const renderList = (): void => {
-          listMount.innerHTML = ''
-          listMount.append(renderSchemaForm([
-            {
-              key: 'bookmarks', label: 'Your links', type: 'list',
-              itemSchema: [
-                { key: 'name', label: 'Name', type: 'text' },
-                { key: 'url', label: 'URL', type: 'text' }
-              ]
-            }
-          ], { bookmarks: draftBookmarks }, (_key, val) => {
-            draftBookmarks.length = 0
-            draftBookmarks.push(...parseBookmarkList(val))
-            syncChecks()
-          }))
-        }
-
-        const grid = document.createElement('div')
-        grid.className = 'setup-suggestions'
-        for (const s of BOOKMARK_SUGGESTIONS) {
-          const label = document.createElement('label')
-          label.className = 'setup-suggestion'
-          const cb = document.createElement('input')
-          cb.type = 'checkbox'
-          cb.checked = has(s.url)
-          const name = document.createElement('span')
-          name.textContent = s.name
-          label.append(cb, name)
-          cb.addEventListener('change', () => {
-            if (cb.checked) add(s)
-            else remove(s.url)
-            renderList()
-          })
-          grid.append(label)
-          checks.push({ url: s.url, cb })
-        }
+        grid.append(bgCol, styleCol)
         b.append(grid)
-
-        const custom = document.createElement('details')
-        custom.className = 'setup-custom-bookmarks'
-        const summary = document.createElement('summary')
-        summary.textContent = 'Add custom links'
-        custom.append(summary, listMount)
-        b.append(custom)
-
-        renderList()
       }
     },
     {
-      title: 'Search engines',
-      render(b) {
-        const p = document.createElement('p')
-        p.textContent = 'Choose which engines appear as chips in the search widget.'
-        b.append(p)
-        const list = document.createElement('div')
-        list.className = 'setup-engines'
-        for (const eng of draftEngines) {
-          const row = document.createElement('label')
-          row.className = 'setup-engine-row'
-          const checkbox = document.createElement('input')
-          checkbox.type = 'checkbox'
-          checkbox.checked = !!eng.enabled
-          checkbox.addEventListener('change', () => { eng.enabled = checkbox.checked })
-          const name = document.createElement('span')
-          name.textContent = eng.name ?? ''
-          row.append(checkbox, name)
-          list.append(row)
-        }
-        b.append(list)
+      title: 'Arrange & finish',
+      fullscreen: true,
+      action: 'Finish',
+      render() {
+        // The fullscreen editor replaces the modal for this step.
       }
     }
   ]
-
-  let current = 0
 
   function renderStep(): void {
     const step = steps[current]
     if (!step) return
     const scrollTop = body.scrollTop
-    exitFullscreenPreview?.()
-    closePicker?.()
+    exitCurrentFullscreen()
     previews.begin()
     modal.classList.toggle('setup-modal-wide', step.wide === true)
     title.textContent = step.title
@@ -853,7 +411,7 @@ export function mountSetupWizard(settings: Settings): void {
     step.render(body)
     body.scrollTop = scrollTop
     backBtn.style.display = current === 0 ? 'none' : ''
-    nextBtn.textContent = current === steps.length - 1 ? 'Finish' : 'Next'
+    nextBtn.textContent = step.action ?? (current === steps.length - 1 ? 'Finish' : 'Next')
     dots.replaceChildren()
     for (let i = 0; i < steps.length; i++) {
       const dot = document.createElement('span')
@@ -862,38 +420,39 @@ export function mountSetupWizard(settings: Settings): void {
       if (i === current) dot.setAttribute('aria-current', 'step')
       dots.append(dot)
     }
-    title.focus({ preventScroll: true })
+    if (step.fullscreen) enterFullscreenPreview()
+    else title.focus({ preventScroll: true })
   }
 
   async function finish(): Promise<void> {
-    exitFullscreenPreview?.()
-    closePicker?.()
-    settings.background = draftBackground
-    settings.widgetStyle = { ...draftWidgetStyle }
-    settings.widgetGap = draftGap
+    exitCurrentFullscreen()
+    settings.background = styleState.background
+    settings.widgetStyle = { ...styleState.widgetStyle }
+    settings.widgetGap = styleState.gap
     for (const section of WIDGET_STYLE_SECTIONS) {
-      const inst = (settings.widgets || []).find(w => w.type === section.type)
+      const inst = findInstance(section.type)
       if (!inst) continue
       inst.config ??= {}
-      inst.config[section.key] = draftStyles[section.type]
-      if (section.type === 'search') inst.config.destinations = draftEngines
-      if (section.type === 'bookmarks') inst.config.bookmarks = draftBookmarks
+      inst.config[section.key] = styleState.styles[section.type]
+      if (section.type === 'search') inst.config.destinations = styleState.engines
+      if (section.type === 'bookmarks') inst.config.bookmarks = styleState.bookmarks
     }
-    for (const [instanceId, css] of Object.entries(draftCustomCSS)) {
-      const inst = (settings.widgets || []).find(w => w.instanceId === instanceId)
+    for (const [instanceId, css] of Object.entries(styleState.customCSS)) {
+      const inst = findWidgetInstance(settings, instanceId)
       if (!inst) continue
       inst.config ??= {}
       if (css.trim()) inst.config.customCSS = css
       else delete inst.config.customCSS
     }
-    for (const [instanceId, style] of Object.entries(draftLocalStyles)) {
-      const inst = (settings.widgets || []).find(w => w.instanceId === instanceId)
+    for (const [instanceId, style] of Object.entries(styleState.localStyles)) {
+      const inst = findWidgetInstance(settings, instanceId)
       if (!inst) continue
       inst.config ??= {}
       if (Object.keys(style).length) inst.config.style = { ...style }
       else delete inst.config.style
     }
     commitDraftLayout()
+    settings.widgets = (settings.widgets || []).filter(inst => isSelectedType(inst.type))
     settings.setupComplete = true
     await saveSettings(settings)
     previews.dispose()
@@ -901,14 +460,13 @@ export function mountSetupWizard(settings: Settings): void {
   }
 
   async function skip(): Promise<void> {
-    exitFullscreenPreview?.()
-    closePicker?.()
+    exitCurrentFullscreen()
     settings.setupComplete = true
     previews.dispose()
     // Background may have been modified in the draft; restore the saved one.
-    settings.background = settings.background || draftBackground
-    applyLayoutFrom(settings)
-    applyWidgetStyles(false)
+    settings.background = settings.background || styleState.background
+    applyLayoutToDom(settings)
+    applySetupWidgetStyles(styleState, settings, false)
     for (const inst of settings.widgets || []) {
       applyWidgetCSS(inst.instanceId, inst.config?.customCSS)
     }
@@ -919,7 +477,88 @@ export function mountSetupWizard(settings: Settings): void {
     syncBackgroundPlayback()
   }
 
-  let saving = false
+  function confirmSkipIfDirty(): Promise<boolean> {
+    if (draftSnapshot() === initialDraftSnapshot) return Promise.resolve(true)
+    return new Promise(resolve => {
+      const backdrop = document.createElement('div')
+      backdrop.className = 'setup-confirm-overlay'
+
+      const dialog = document.createElement('div')
+      dialog.className = 'setup-confirm-modal'
+      dialog.setAttribute('role', 'alertdialog')
+      dialog.setAttribute('aria-modal', 'true')
+      dialog.setAttribute('aria-labelledby', 'setup-confirm-title')
+      dialog.setAttribute('aria-describedby', 'setup-confirm-text')
+
+      const titleEl = document.createElement('h3')
+      titleEl.className = 'setup-confirm-title'
+      titleEl.id = 'setup-confirm-title'
+      titleEl.textContent = 'Skip without saving?'
+
+      const textEl = document.createElement('p')
+      textEl.className = 'setup-confirm-text'
+      textEl.id = 'setup-confirm-text'
+      textEl.textContent = 'Your background, widget selection, styles and layout changes will be discarded.'
+
+      const actions = document.createElement('div')
+      actions.className = 'setup-confirm-actions'
+      const keepBtn = document.createElement('button')
+      keepBtn.type = 'button'
+      keepBtn.className = 'setup-btn'
+      keepBtn.textContent = 'Keep editing'
+      const discardBtn = document.createElement('button')
+      discardBtn.type = 'button'
+      discardBtn.className = 'setup-btn setup-btn-danger'
+      discardBtn.textContent = 'Skip without saving'
+      actions.append(keepBtn, discardBtn)
+
+      const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      let settled = false
+      const close = (result: boolean): void => {
+        if (settled) return
+        settled = true
+        document.removeEventListener('keydown', onKey, true)
+        backdrop.remove()
+        previousFocus?.focus({ preventScroll: true })
+        resolve(result)
+      }
+      const onKey = (event: KeyboardEvent): void => {
+        if (event.key !== 'Escape') return
+        event.preventDefault()
+        event.stopPropagation()
+        close(false)
+      }
+
+      keepBtn.addEventListener('click', () => close(false))
+      discardBtn.addEventListener('click', () => close(true))
+      backdrop.addEventListener('click', (event) => {
+        if (event.target === backdrop) close(false)
+      })
+      document.addEventListener('keydown', onKey, true)
+      dialog.append(titleEl, textEl, actions)
+      backdrop.append(dialog)
+      document.body.append(backdrop)
+      keepBtn.focus({ preventScroll: true })
+    })
+  }
+
+  async function runSkip(button: HTMLButtonElement): Promise<void> {
+    if (saving) return
+    saving = true
+    const confirmed = await confirmSkipIfDirty()
+    if (!confirmed) {
+      saving = false
+      return
+    }
+    button.disabled = true
+    try {
+      await skip()
+    } catch {
+      saving = false
+      button.disabled = false
+    }
+  }
+
   backBtn.addEventListener('click', () => {
     if (current > 0) {
       current--
@@ -943,7 +582,7 @@ export function mountSetupWizard(settings: Settings): void {
     }
   })
   skipBtn.addEventListener('click', () => {
-    void skip()
+    void runSkip(skipBtn)
   })
 
   renderStep()

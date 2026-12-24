@@ -1,4 +1,5 @@
 import { isRecord } from '../core/config'
+import { faviconUrl, hostOf, normalizeUrl } from '../core/url'
 import type { RegisteredWidget, WidgetConfig } from '../core/types'
 
 export type Bookmark = {
@@ -18,35 +19,15 @@ type BookmarkConfig = {
   showTitle: boolean
 }
 
-function normalizeUrl(raw: unknown): string | null {
-  if (typeof raw !== 'string' || !raw.trim()) return null
-  const trimmed = raw.trim()
-  const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(trimmed) ? trimmed : 'https://' + trimmed
-  try {
-    return new URL(withScheme).href
-  } catch {
-    return null
-  }
-}
-
-function hostnameOf(url: string | null): string {
-  if (!url) return ''
-  try {
-    return new URL(url).hostname
-  } catch {
-    return ''
-  }
-}
-
 function createIcon(bm: { name?: string }, url: string | null): HTMLElement {
   const letter = document.createElement('span')
   letter.className = 'bookmark-letter'
-  letter.textContent = (bm.name || hostnameOf(url) || '?').charAt(0).toUpperCase()
+  letter.textContent = (bm.name || (url ? hostOf(url) : '') || '?').charAt(0).toUpperCase()
 
   if (!url) return letter
 
   const img = document.createElement('img')
-  img.src = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(new URL(url).hostname)}&sz=32`
+  img.src = faviconUrl(hostOf(url))
   img.alt = bm.name || ''
   img.loading = 'lazy'
   img.decoding = 'async'

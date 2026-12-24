@@ -1,11 +1,15 @@
 import { isRecord } from './config'
+import {
+  isBackgroundAnimation,
+  isBackgroundType,
+  isFiniteNumber,
+  isFontFamily,
+  isTextAlign
+} from './validators'
 import type {
   BackgroundConfig,
-  BackgroundAnimation,
-  FontFamily,
   GroupConfig,
   Settings,
-  TextAlign,
   WidgetConfig,
   WidgetInstance,
   WidgetStyle
@@ -13,39 +17,11 @@ import type {
 
 const LAYOUT_NUMBER_KEYS = ['positionX', 'positionY', 'width', 'height', 'margin'] as const
 
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value)
-}
-
-function isBackgroundAnimation(value: unknown): value is BackgroundAnimation {
-  return (
-    value === 'none' ||
-    value === 'gradient' ||
-    value === 'stars' ||
-    value === 'waves' ||
-    value === 'shooting'
-  )
-}
-
-function isFontFamily(value: unknown): value is FontFamily {
-  return (
-    value === 'system' ||
-    value === 'serif' ||
-    value === 'monospace' ||
-    value === 'rounded' ||
-    value === 'custom'
-  )
-}
-
-function isTextAlign(value: unknown): value is TextAlign {
-  return value === 'left' || value === 'center' || value === 'right'
-}
-
 function parseBackground(raw: unknown): BackgroundConfig {
   const background: BackgroundConfig = {}
   if (!isRecord(raw)) return background
 
-  if (raw.type === 'color' || raw.type === 'image' || raw.type === 'video') {
+  if (isBackgroundType(raw.type)) {
     background.type = raw.type
   }
   if (typeof raw.value === 'string') background.value = raw.value

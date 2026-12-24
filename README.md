@@ -17,9 +17,10 @@ Firefox. Around 95 kB built (≈24 kB compressed), no runtime dependencies.
   widgets directly on the page with snapping guides and a grid, numeric
   X/Y/size fields, 3×3 alignment presets, keyboard nudging, multi-select
   align/distribute, undo/redo, tidy/reset, and group drag/align/ungroup tools;
-  the same editor is available in the first-run Style step's fullscreen preview
-  (Finish saves the layout, Skip reverts it); positions stay clamped inside the
-  viewport on any window size
+  the same editor and widget style panel (presets, colours, custom CSS,
+  typography and gap) are the final step of the first-run setup flow (Finish
+  saves styles and layout, Skip reverts both); positions stay clamped inside
+  the viewport on any window size
 - **Widget styling** — global typography presets and font scale in Appearance,
   per-widget overrides, size, margin, custom CSS, an adjustable widget gap, and
   built-in Search/Bookmarks presets (4 search styles incl. inline engines, 5
@@ -29,10 +30,10 @@ Firefox. Around 95 kB built (≈24 kB compressed), no runtime dependencies.
   (mp4/webm, muted loop, max 100 MB; pauses when the tab is hidden or Reduce
   Motion is on), with blur, dim, and animated backgrounds (stars, waves,
   shooting stars)
-- **Setup wizard** — first-run walkthrough for a background (colour quick-picks
-  or image/video upload), global and per-widget colour/style/CSS pickers with a
-  live preview that can expand full screen over your chosen background,
-  bookmarks, and engines
+- **Setup wizard** — first-run walkthrough: choose which widgets you want,
+  configure only those widgets (styles, colours, custom CSS, search engines and
+  bookmarks), pick a background and global theme, then arrange everything on
+  the live homepage in a full-screen editor and finish there
 - **Live preview** — every settings change previews on the page and reverts on cancel
 - **Import / export** — settings as JSON
 - **Firefox and Chrome** — single build system, both targets
@@ -180,7 +181,7 @@ using the Install steps above, then work through the checklist.
 | 7 | Save persists across reload | |
 | 8 | Deleting **all** widgets does not restore defaults | Regression guard |
 | 9 | Search chips switch engine, Tab cycles, Enter searches | Disabled engines hidden |
-| 10 | Wizard bookmark suggestions toggle tiles on/off | Defaults pre-checked; choices persist after Finish |
+| 10 | Wizard **Customize widgets → Bookmarks** suggestions toggle tiles on/off | Defaults pre-checked; choices persist after Finish |
 | 11 | Delete all bookmarks, then add entries | Columns and orientation apply; empty state after deleting all |
 | 12 | Group created and assigned a widget | Group X/Y applies |
 | 13 | Export and Import round-trip | Reloads with imported settings |

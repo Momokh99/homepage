@@ -1,4 +1,5 @@
 import { renderSchemaForm } from './schemaForm'
+import { isBackgroundAnimation } from './validators'
 import {
   saveImageBlob,
   loadImageBlob,
@@ -10,7 +11,7 @@ import { MAX_VIDEO_BYTES, validateVideoFile } from './mediaLimits'
 import { applyBackgroundColor, applyBackgroundStyle, noteImageSourceChanged, noteVideoSourceChanged } from './theme'
 import { notifyBackgroundPaletteChanged } from './backgroundPalette'
 import type { PreviewResources } from './previewUrls'
-import type { BackgroundAnimation, BackgroundConfig, Field } from './types'
+import type { BackgroundConfig, Field } from './types'
 
 export const BACKGROUND_TYPES = ['color', 'image', 'video'] as const
 
@@ -33,16 +34,6 @@ export interface BackgroundControlOptions {
   allowRemoveVideo?: boolean
   /** Quick-start layout for the setup wizard: compact type picker + colour swatches. */
   quickPick?: boolean
-}
-
-function isBackgroundAnimation(value: string): value is BackgroundAnimation {
-  return (
-    value === 'none' ||
-    value === 'gradient' ||
-    value === 'stars' ||
-    value === 'waves' ||
-    value === 'shooting'
-  )
 }
 
 /**

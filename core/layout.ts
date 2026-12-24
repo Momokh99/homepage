@@ -1,4 +1,8 @@
-import type { GroupConfig, WidgetConfig } from './types'
+import { groupBox, widgetBox } from './dom'
+import type { GroupConfig, Settings, WidgetConfig, WidgetInstance } from './types'
+
+export const WIDGET_LAYOUT_KEYS = ['positionX', 'positionY', 'width', 'height'] as const
+export const GROUP_LAYOUT_KEYS = ['positionX', 'positionY'] as const
 
 const MIN_PERCENT = 0
 const MAX_PERCENT = 100
@@ -20,6 +24,48 @@ export function defaultWidgetPosition(
 ): { positionX: number; positionY: number } | null {
   const pos = DEFAULT_WIDGET_POSITIONS[type]
   return pos ? { ...pos } : null
+}
+
+export function findWidgetInstance(
+  settings: Settings,
+  instanceId: string
+): WidgetInstance | undefined {
+  return (settings.widgets || []).find(instance => instance.instanceId === instanceId)
+}
+
+/** Applies widget and group layout fields from `source` to the live DOM. */
+export function applyLayoutToDom(source: Settings): void {
+  for (const instance of source.widgets || []) {
+    const box = widgetBox(instance.instanceId)
+    if (box) relayoutWidget(box, instance.config)
+  }
+  for (const [name, group] of Object.entries(source.groups || {})) {
+    const box = groupBox(name)
+    if (box) applyGroupLayout(box, group)
+  }
+}
+
+/** Copies widget and group layout fields from `source` into `target`. */
+export function copyLayoutFields(target: Settings, source: Settings): void {
+  for (const sourceInst of source.widgets || []) {
+    const inst = findWidgetInstance(target, sourceInst.instanceId)
+    if (!inst) continue
+    inst.config ??= {}
+    for (const key of WIDGET_LAYOUT_KEYS) {
+      const value = sourceInst.config?.[key]
+      if (typeof value === 'number' && Number.isFinite(value)) inst.config[key] = value
+      else delete inst.config[key]
+    }
+  }
+  for (const [name, sourceGroup] of Object.entries(source.groups || {})) {
+    const group = target.groups?.[name]
+    if (!group) continue
+    for (const key of GROUP_LAYOUT_KEYS) {
+      const value = sourceGroup[key]
+      if (typeof value === 'number' && Number.isFinite(value)) group[key] = value
+      else delete group[key]
+    }
+  }
 }
 
 /** Coerces a value to a finite number, falling back when it is not numeric. */

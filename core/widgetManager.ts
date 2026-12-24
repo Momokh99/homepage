@@ -1,16 +1,19 @@
 import { getWidget, registry } from './registry'
+import { widgetBox } from './dom'
+import { findWidgetInstance } from './layout'
 import { renderSchemaForm } from './schemaForm'
 import { currentCSSForWidget } from './customCSS'
 import { renderWidgetStyleForm } from './styleForm'
 import { setWidgetStyleField } from './widgetStyle'
 import {
+  LAYOUT_ANCHORS,
   applyAnchor,
   createLayoutToolbar,
   recordLayoutSnapshot,
   syncLayoutControls,
   updateLayoutValue
 } from './layoutEdit'
-import type { Anchor, LayoutKey } from './layoutEdit'
+import type { LayoutKey } from './layoutEdit'
 import type { Field, RegisteredWidget, Settings, WidgetInstance } from './types'
 
 let expandedId: string | null = null
@@ -32,6 +35,26 @@ type LayoutFieldSpec = {
   fallback: number
   unit: string
   clearable?: boolean
+}
+
+const POSITION_X_SPEC: LayoutFieldSpec = {
+  key: 'positionX',
+  label: 'X Position',
+  min: 0,
+  max: 100,
+  step: 1,
+  fallback: 50,
+  unit: '%'
+}
+
+const POSITION_Y_SPEC: LayoutFieldSpec = {
+  key: 'positionY',
+  label: 'Y Position',
+  min: 0,
+  max: 100,
+  step: 1,
+  fallback: 50,
+  unit: '%'
 }
 
 export function createLayoutField(
@@ -136,18 +159,6 @@ export function createLayoutField(
   row.append(label, controls)
   return row
 }
-
-const LAYOUT_ANCHORS: { anchor: Anchor; label: string }[] = [
-  { anchor: 'top-left', label: 'Top left' },
-  { anchor: 'top-center', label: 'Top center' },
-  { anchor: 'top-right', label: 'Top right' },
-  { anchor: 'middle-left', label: 'Middle left' },
-  { anchor: 'middle-center', label: 'Center' },
-  { anchor: 'middle-right', label: 'Middle right' },
-  { anchor: 'bottom-left', label: 'Bottom left' },
-  { anchor: 'bottom-center', label: 'Bottom center' },
-  { anchor: 'bottom-right', label: 'Bottom right' }
-]
 
 export function createLayoutAlignGrid(kind: LayoutKind, id: string): HTMLElement {
   const grid = document.createElement('div')
@@ -274,24 +285,8 @@ function renderGroups(
     const sliders = document.createElement('div')
     sliders.className = 'wm-group-sliders'
     sliders.append(
-      createLayoutField('group', name, {
-        key: 'positionX',
-        label: 'X Position',
-        min: 0,
-        max: 100,
-        step: 1,
-        fallback: 50,
-        unit: '%'
-      }),
-      createLayoutField('group', name, {
-        key: 'positionY',
-        label: 'Y Position',
-        min: 0,
-        max: 100,
-        step: 1,
-        fallback: 50,
-        unit: '%'
-      })
+      createLayoutField('group', name, POSITION_X_SPEC),
+      createLayoutField('group', name, POSITION_Y_SPEC)
     )
 
     const tools = document.createElement('div')
@@ -419,6 +414,182 @@ function renderList(
   }
 }
 
+type RowContext = {
+  instance: WidgetInstance
+  draft: Settings
+  onChange: DraftChangeHandler
+  onRerender: () => void
+  getInstance: () => WidgetInstance | undefined
+}
+
+function createFormSection(titleText: string): {
+  section: HTMLDivElement
+  title: HTMLDivElement
+} {
+  const section = document.createElement('div')
+  section.className = 'wm-form-section'
+  const title = document.createElement('div')
+  title.className = 'wm-form-section-title'
+  title.textContent = titleText
+  section.append(title)
+  return { section, title }
+}
+
+function renderWidgetLayoutSection(
+  ctx: RowContext,
+  values: Record<string, unknown>
+): HTMLElement {
+  const { instance, draft, onChange, onRerender, getInstance } = ctx
+  const { section } = createFormSection('Layout')
+  const isCurrentlyGrouped = !!instance.config?.group
+  const groupNames = Object.keys(draft.groups || {})
+
+  if (groupNames.length > 0) {
+    const groupSchema: Field[] = [
+      { key: 'group', label: 'Group', type: 'select', options: ['(none)', ...groupNames] }
+    ]
+    section.append(renderSchemaForm(groupSchema, values, (key, val) => {
+      const inst = getInstance()
+      if (!inst) return
+      inst.config ??= {}
+      if (key === 'group') {
+        inst.config.group = val === '(none)' || typeof val !== 'string' ? '' : val
+      } else {
+        inst.config[key] = val
+      }
+      onChange(inst, undefined, key)
+      if (key === 'group') onRerender()
+    }))
+  }
+
+  if (!isCurrentlyGrouped) {
+    section.append(
+      createLayoutField('widget', instance.instanceId, POSITION_X_SPEC),
+      createLayoutField('widget', instance.instanceId, POSITION_Y_SPEC)
+    )
+    const alignRow = document.createElement('div')
+    alignRow.className = 'layout-align-row'
+    alignRow.append(
+      createLayoutAlignGrid('widget', instance.instanceId),
+      createLayoutAutoButton('widget', instance.instanceId, 'Auto position')
+    )
+    section.append(alignRow)
+  }
+
+  const liveBox = widgetBox(instance.instanceId)
+  const autoWidth = liveBox
+    ? Math.max(50, Math.min(1200, Math.round(liveBox.offsetWidth)))
+    : 200
+  const autoHeight = liveBox
+    ? Math.max(0, Math.min(800, Math.round(liveBox.offsetHeight)))
+    : 80
+  section.append(
+    createLayoutField('widget', instance.instanceId, {
+      key: 'width',
+      label: 'Width',
+      min: 50,
+      max: 1200,
+      step: 10,
+      fallback: autoWidth,
+      unit: 'px',
+      clearable: true
+    }),
+    createLayoutField('widget', instance.instanceId, {
+      key: 'height',
+      label: 'Height',
+      min: 0,
+      max: 800,
+      step: 10,
+      fallback: autoHeight,
+      unit: 'px',
+      clearable: true
+    })
+  )
+  return section
+}
+
+function renderWidgetSpacingSection(
+  ctx: RowContext,
+  values: Record<string, unknown>
+): HTMLElement {
+  const { section } = createFormSection('Spacing')
+  const spacingSchema: Field[] = [
+    { key: 'margin', label: 'Margin px', type: 'range', min: 0, max: 50, step: 2 }
+  ]
+  section.append(renderSchemaForm(spacingSchema, values, (key, val) => {
+    const inst = ctx.getInstance()
+    if (!inst) return
+    inst.config ??= {}
+    inst.config[key] = val
+    ctx.onChange(inst, undefined, key)
+  }))
+  return section
+}
+
+function renderWidgetStyleSection(ctx: RowContext): HTMLElement {
+  const { instance, draft, onChange, onRerender, getInstance } = ctx
+  const { section, title } = createFormSection('Style')
+
+  const hasOverrides = !!(instance.config?.style && Object.keys(instance.config.style).length > 0)
+  if (hasOverrides) {
+    const resetBtn = document.createElement('button')
+    resetBtn.className = 'wm-style-reset'
+    resetBtn.textContent = 'Reset to global'
+    resetBtn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      const inst = getInstance()
+      if (!inst) return
+      if (inst.config) delete inst.config.style
+      onChange(inst, undefined, 'style')
+      onRerender()
+    })
+    title.append(resetBtn)
+  }
+
+  section.append(renderWidgetStyleForm(instance.config?.style, (key, val) => {
+    const inst = getInstance()
+    if (!inst) return
+    inst.config ??= {}
+    inst.config.style ??= {}
+    if (key === 'color' && val === undefined) delete inst.config.style.color
+    else setWidgetStyleField(inst.config.style, key, val)
+    onChange(inst, undefined, 'style')
+  }, draft.widgetStyle, { background: draft.background }))
+  return section
+}
+
+function renderWidgetSettingsSection(
+  ctx: RowContext,
+  def: RegisteredWidget,
+  values: Record<string, unknown>
+): HTMLElement | null {
+  if (!def.settingsSchema) return null
+  const { instance, onChange, getInstance } = ctx
+  const { section } = createFormSection(def.name)
+
+  section.append(renderSchemaForm(def.settingsSchema, values, (key, val) => {
+    const inst = getInstance()
+    if (!inst) return
+    inst.config ??= {}
+    inst.config[key] = val
+    onChange(inst, undefined, key)
+  }))
+
+  const box = widgetBox(instance.instanceId)
+  const cssValues = { ...values, customCSS: instance.config?.customCSS ?? currentCSSForWidget(box) }
+  const cssSchema: Field[] = [
+    { key: 'customCSS', label: 'Custom CSS', type: 'textarea', rows: 8, placeholder: '.bookmark-tile { background: ... }' }
+  ]
+  section.append(renderSchemaForm(cssSchema, cssValues, (key, val) => {
+    const inst = getInstance()
+    if (!inst) return
+    inst.config ??= {}
+    inst.config[key] = val
+    onChange(inst, undefined, key)
+  }))
+  return section
+}
+
 function createWidgetRow(
   instance: WidgetInstance,
   draft: Settings,
@@ -428,6 +599,8 @@ function createWidgetRow(
 ): Node {
   const def = getWidget(instance.type)
   if (!def) return document.createDocumentFragment()
+  const getInstance = (): WidgetInstance | undefined =>
+    findWidgetInstance(draft, instance.instanceId)
 
   const row = document.createElement('div')
   row.className = 'wm-row' + (isGrouped ? ' wm-row-grouped' : '')
@@ -491,198 +664,15 @@ function createWidgetRow(
   formWrap.style.display = isOpen ? 'block' : 'none'
 
   if (isOpen) {
-    const isCurrentlyGrouped = !!instance.config?.group
-    const groupNames = Object.keys(draft.groups || {})
     const values = formValues(def, instance)
-
-    // Layout section
-    const layoutSection = document.createElement('div')
-    layoutSection.className = 'wm-form-section'
-
-    const layoutTitle = document.createElement('div')
-    layoutTitle.className = 'wm-form-section-title'
-    layoutTitle.textContent = 'Layout'
-    layoutSection.append(layoutTitle)
-
-    if (groupNames.length > 0) {
-      const groupSchema: Field[] = [
-        { key: 'group', label: 'Group', type: 'select', options: ['(none)', ...groupNames] }
-      ]
-      const groupForm = renderSchemaForm(groupSchema, values, (key, val) => {
-        const inst = (draft.widgets || []).find(w => w.instanceId === instance.instanceId)
-        if (!inst) return
-        inst.config ??= {}
-        if (key === 'group') {
-          inst.config.group = val === '(none)' || typeof val !== 'string' ? '' : val
-        } else {
-          inst.config[key] = val
-        }
-        onChange(inst, undefined, key)
-        if (key === 'group') onRerender()
-      })
-      layoutSection.append(groupForm)
-    }
-
-    if (!isCurrentlyGrouped) {
-      layoutSection.append(
-        createLayoutField('widget', instance.instanceId, {
-          key: 'positionX',
-          label: 'X Position',
-          min: 0,
-          max: 100,
-          step: 1,
-          fallback: 50,
-          unit: '%'
-        }),
-        createLayoutField('widget', instance.instanceId, {
-          key: 'positionY',
-          label: 'Y Position',
-          min: 0,
-          max: 100,
-          step: 1,
-          fallback: 50,
-          unit: '%'
-        })
-      )
-      const alignRow = document.createElement('div')
-      alignRow.className = 'layout-align-row'
-      alignRow.append(
-        createLayoutAlignGrid('widget', instance.instanceId),
-        createLayoutAutoButton('widget', instance.instanceId, 'Auto position')
-      )
-      layoutSection.append(alignRow)
-    }
-
-    const liveBox = document.querySelector<HTMLElement>(
-      '.widget[data-instance-id="' + CSS.escape(instance.instanceId) + '"]'
+    const ctx: RowContext = { instance, draft, onChange, onRerender, getInstance }
+    const widgetSection = renderWidgetSettingsSection(ctx, def, values)
+    if (widgetSection) formWrap.append(widgetSection)
+    formWrap.append(
+      renderWidgetLayoutSection(ctx, values),
+      renderWidgetSpacingSection(ctx, values),
+      renderWidgetStyleSection(ctx)
     )
-    let autoWidth = 200
-    let autoHeight = 80
-    if (liveBox) {
-      autoWidth = Math.max(50, Math.min(1200, Math.round(liveBox.offsetWidth)))
-      autoHeight = Math.max(0, Math.min(800, Math.round(liveBox.offsetHeight)))
-    }
-    layoutSection.append(
-      createLayoutField('widget', instance.instanceId, {
-        key: 'width',
-        label: 'Width',
-        min: 50,
-        max: 1200,
-        step: 10,
-        fallback: autoWidth,
-        unit: 'px',
-        clearable: true
-      }),
-      createLayoutField('widget', instance.instanceId, {
-        key: 'height',
-        label: 'Height',
-        min: 0,
-        max: 800,
-        step: 10,
-        fallback: autoHeight,
-        unit: 'px',
-        clearable: true
-      })
-    )
-
-    // Spacing section
-    const spacingSection = document.createElement('div')
-    spacingSection.className = 'wm-form-section'
-
-    const spacingTitle = document.createElement('div')
-    spacingTitle.className = 'wm-form-section-title'
-    spacingTitle.textContent = 'Spacing'
-    spacingSection.append(spacingTitle)
-
-    const spacingSchema: Field[] = [
-      { key: 'margin', label: 'Margin px', type: 'range', min: 0, max: 50, step: 2 }
-    ]
-    const spacingForm = renderSchemaForm(spacingSchema, values, (key, val) => {
-      const inst = (draft.widgets || []).find(w => w.instanceId === instance.instanceId)
-      if (inst) {
-        inst.config ??= {}
-        inst.config[key] = val
-        onChange(inst, undefined, key)
-      }
-    })
-    spacingSection.append(spacingForm)
-
-    // Style section (overrides the global widget style in Appearance)
-    const styleSection = document.createElement('div')
-    styleSection.className = 'wm-form-section'
-
-    const styleTitleRow = document.createElement('div')
-    styleTitleRow.className = 'wm-form-section-title'
-    styleTitleRow.textContent = 'Style'
-
-    const hasOverrides = !!(instance.config?.style && Object.keys(instance.config.style).length > 0)
-    if (hasOverrides) {
-      const resetBtn = document.createElement('button')
-      resetBtn.className = 'wm-style-reset'
-      resetBtn.textContent = 'Reset to global'
-      resetBtn.addEventListener('click', (e) => {
-        e.stopPropagation()
-        const inst = (draft.widgets || []).find(w => w.instanceId === instance.instanceId)
-        if (!inst) return
-        if (inst.config) delete inst.config.style
-        onChange(inst, undefined, 'style')
-        onRerender()
-      })
-      styleTitleRow.append(resetBtn)
-    }
-    styleSection.append(styleTitleRow)
-
-    const styleForm = renderWidgetStyleForm(instance.config?.style, (key, val) => {
-      const inst = (draft.widgets || []).find(w => w.instanceId === instance.instanceId)
-      if (inst) {
-        inst.config ??= {}
-        inst.config.style ??= {}
-        if (key === 'color' && val === undefined) delete inst.config.style.color
-        else setWidgetStyleField(inst.config.style, key, val)
-        onChange(inst, undefined, 'style')
-      }
-    }, draft.widgetStyle, { background: draft.background })
-    styleSection.append(styleForm)
-
-    if (def.settingsSchema) {
-      const widgetSection = document.createElement('div')
-      widgetSection.className = 'wm-form-section'
-
-      const widgetTitle = document.createElement('div')
-      widgetTitle.className = 'wm-form-section-title'
-      widgetTitle.textContent = def.name
-      widgetSection.append(widgetTitle)
-
-      const widgetForm = renderSchemaForm(def.settingsSchema, values, (key, val) => {
-        const inst = (draft.widgets || []).find(w => w.instanceId === instance.instanceId)
-        if (inst) {
-          inst.config ??= {}
-          inst.config[key] = val
-          onChange(inst, undefined, key)
-        }
-      })
-      widgetSection.append(widgetForm)
-
-      const box = document.querySelector<HTMLElement>(
-        '.widget[data-instance-id="' + CSS.escape(instance.instanceId) + '"]'
-      )
-      const cssValues = { ...values, customCSS: instance.config?.customCSS ?? currentCSSForWidget(box) }
-      const cssSchema: Field[] = [
-        { key: 'customCSS', label: 'Custom CSS', type: 'textarea', rows: 8, placeholder: '.bookmark-tile { background: ... }' }
-      ]
-      const cssForm = renderSchemaForm(cssSchema, cssValues, (key, val) => {
-        const inst = (draft.widgets || []).find(w => w.instanceId === instance.instanceId)
-        if (inst) {
-          inst.config ??= {}
-          inst.config[key] = val
-          onChange(inst, undefined, key)
-        }
-      })
-      widgetSection.append(cssForm)
-      formWrap.append(widgetSection)
-    }
-
-    formWrap.append(layoutSection, spacingSection, styleSection)
   }
 
   header.addEventListener('click', () => {
